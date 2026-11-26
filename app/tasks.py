@@ -106,20 +106,17 @@ def feed_interval(state: State, now: datetime | None = None, *, quiet: bool = Fa
     return seconds
 
 
-def check_stale_feed(state: State) -> None:
+def check_stale_feed(state: State, now: datetime | None = None) -> None:
     """El feed puede responder bien con datos viejos: entonces el motor no decide (ni va ni vuelve).
-    Avisar al empezar y al terminar."""
+    Avisar al empezar y al terminar. Guardado como alerta (settings), así un reinicio no repite el aviso."""
     if state.feed is None:
         return
-    stale = state.feed.is_stale()
-    if stale and not state.feed_stale_alerted:
-        state.feed_stale_alerted = True
-        state.events.add(actor="auto", kind="alert", summary=tn(
+    if state.feed.is_stale(now):
+        alerts.problem(state, "feed_stale", tn(
             "Block feed is answering with old data (last update {time}): automatic switching is not deciding",
-            time=i18n.format_when(state.feed.last_update, i18n.notify_lang())))
-    elif not stale and state.feed_stale_alerted:
-        state.feed_stale_alerted = False
-        state.events.add(actor="auto", kind="alert", summary=tn("Block feed up to date again"))
+            time=i18n.format_when(state.feed.last_update, i18n.notify_lang())), now=now)
+    else:
+        alerts.clear(state, "feed_stale", tn("Block feed up to date again"), now=now)
 
 
 async def refresh_calendar(state: State) -> None:
@@ -264,6 +261,7 @@ async def refresh_cloudflare(state: State, alert: bool = True) -> None:
             listed = await cf.list_web_records(token, domain.zone_id)
             records = {r["name"]: r for r in listed}
             state.cf_sync_errors.pop(name, None)
+            state.cf_outage.discard(name)
             # A + AAAA (o varios A) en un hostname que conmuta: Cloudflare no deja convertir uno en
             # CNAME mientras existan los otros, así que el cambio a Gcore fallaría en pleno bloqueo.
             counts = Counter(r["name"] for r in listed)
@@ -272,6 +270,10 @@ async def refresh_cloudflare(state: State, alert: bool = True) -> None:
             state.cf_ok_at[name] = datetime.now(UTC)
         except (RuntimeError, ValueError, httpx.HTTPError) as exc:  # ValueError: a 5xx HTML page, not JSON
             state.cf_sync_errors[name] = error_reporting.scrub_origin(str(exc) or type(exc).__name__)[:200]
+            if isinstance(exc, (cf.CloudflareUnavailable, httpx.TransportError)):
+                state.cf_outage.add(name)
+            else:
+                state.cf_outage.discard(name)
             continue
         for h in domain.hostnames:
             r = records.get(h.name)
@@ -303,7 +305,13 @@ def check_cloudflare_read(state: State, now: datetime | None = None) -> None:
             label = str(cred_id)
         failing = [n for n in names if n in state.cf_sync_errors]
         key = f"cf_read:{cred_id}"
-        if failing:
+        if failing and all(n in state.cf_outage for n in failing):
+            # Their API is down (5xx page, timeout): the token is fine, nothing to fix on our side.
+            alerts.problem(state, key, tn(
+                'Cloudflare API is not answering for the credential "{label}" ({error}): {n} domain(s) affected. '
+                "Switching would fail until it recovers; the sites keep working through Cloudflare",
+                label=label, error=state.cf_sync_errors[failing[0]], n=len(failing)), after=CF_READ_AFTER, now=now)
+        elif failing:
             alerts.problem(state, key, tn(
                 'Cloudflare cannot be read with the credential "{label}" ({error}): {n} domain(s) affected. '
                 "Switching would fail; check the token in Settings",

@@ -70,5 +70,7 @@
   "Weekly summary": "Resumen semanal",
   "Every Monday at 07:00 UTC, through the same channels as the alerts: the last 7 days of each domain (block episodes, time unprotected, time on Gcore, switches), the mass-block hours and the problems still open.": "Cada lunes a las 07:00 UTC, por los mismos canales que los avisos: los últimos 7 días de cada dominio (episodios de bloqueo, tiempo sin protección, tiempo en Gcore, cambios), las horas de bloqueo masivo y los problemas aún abiertos.",
   "Turn off": "Desactivar",
-  "Turn on": "Activar"
+  "Turn on": "Activar",
+  "Cloudflare API is not answering for the credential \"{label}\" ({error}): {n} domain(s) affected. Switching would fail until it recovers; the sites keep working through Cloudflare": "La API de Cloudflare no responde para la credencial «{label}» ({error}): {n} dominio(s) afectado(s). El cambio fallaría hasta que se recupere; las webs siguen funcionando a través de Cloudflare",
+  "Cloudflare API answered HTTP {status} without data: probably an outage on their side (cloudflarestatus.com)": "la API de Cloudflare respondió HTTP {status} sin datos: probablemente una caída suya (cloudflarestatus.com)"
 }

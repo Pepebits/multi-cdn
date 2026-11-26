@@ -525,6 +525,23 @@ def test_stale_feed_alerts_once_and_on_recovery(st):
     assert len(alerts) == 2 and "datos viejos" in alerts[1] and "al día" in alerts[0]
 
 
+def test_stale_feed_alert_mark_is_kept_in_the_database(st):
+    """The "already alerted" mark is a settings row, not memory: a panel restart does not alert again."""
+    import os
+    import sqlite3
+
+    from app.tasks import check_stale_feed
+    st.feed = feed(False, datetime.now(UTC) - timedelta(hours=1))
+    check_stale_feed(st)
+    row = sqlite3.connect(os.environ["MULTICDN_DB"]).execute(
+        "SELECT value FROM settings WHERE key = 'alert:feed_stale'").fetchone()
+    assert row and '"alerted": true' in row[0]
+    st.feed = feed(False, datetime.now(UTC))
+    check_stale_feed(st)
+    assert sqlite3.connect(os.environ["MULTICDN_DB"]).execute(
+        "SELECT 1 FROM settings WHERE key = 'alert:feed_stale'").fetchone() is None
+
+
 # ---------------------------------------------------------------- domains that cannot switch (0.3.0)
 
 def not_ready(state):

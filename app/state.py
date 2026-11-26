@@ -52,6 +52,7 @@ class State:
     client: httpx.AsyncClient | None = None
     cf_sync_at: datetime | None = None
     cf_sync_errors: dict[str, str] = field(default_factory=dict)  # dominio -> error
+    cf_outage: set[str] = field(default_factory=set)  # dominios cuyo último error fue caída de la API (no el token)
     cf_multi_records: dict[str, list[str]] = field(default_factory=dict)  # dominio -> hostnames con varios registros web
     jobs: dict[str, Job] = field(default_factory=dict)  # dominio -> Job de preparación en Gcore
     blocked_domains: set[str] = field(default_factory=set)  # dominios con sus IPs de Cloudflare bloqueadas
@@ -65,7 +66,6 @@ class State:
     origin_health: dict[str, OriginHealth] = field(default_factory=dict)  # servidor -> salud del origen
     engine: EngineStore = field(init=False)
     engine_ok_at: datetime | None = None  # último ciclo completo del motor sin errores
-    feed_stale_alerted: bool = False
     engine_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     cf_ok_at: dict[str, datetime] = field(default_factory=dict)  # dominio -> última lectura correcta de Cloudflare

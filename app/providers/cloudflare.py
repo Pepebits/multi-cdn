@@ -25,6 +25,26 @@ def is_tunnel_target(content: str) -> bool:
     return content.rstrip(".").lower().endswith(TUNNEL_SUFFIX)
 
 
+class CloudflareUnavailable(RuntimeError):
+    """The API answered without its JSON (an HTML error page, usually a 5xx): a Cloudflare outage,
+    not a token problem."""
+
+    def __init__(self, status: int):
+        self.status = status
+        super().__init__(tn("Cloudflare API answered HTTP {status} without data: probably an outage on their side "
+                            "(cloudflarestatus.com)", status=status))
+
+
+def _json(r: httpx.Response) -> dict:
+    try:
+        body = r.json()
+    except ValueError:
+        raise CloudflareUnavailable(r.status_code) from None
+    if not isinstance(body, dict):
+        raise CloudflareUnavailable(r.status_code)
+    return body
+
+
 class OriginExposureError(RuntimeError):
     """El cambio publicaría la IP de origen en DNS público."""
 
@@ -123,7 +143,7 @@ class CloudflareDNS:
                     "ttl": change.ttl,
                 },
             )
-        body = r.json()
+        body = _json(r)
         if not body.get("success"):
             raise RuntimeError(tn("Cloudflare rejected the change: {errors}", errors=body.get("errors")))
         return "aplicado"
@@ -138,7 +158,7 @@ def _headers(token: str) -> dict[str, str]:
 async def verify_token(token: str) -> tuple[bool, str]:
     async with httpx.AsyncClient(timeout=15) as client:
         r = await client.get(f"{API}/user/tokens/verify", headers=_headers(token))
-    body = r.json()
+    body = _json(r)
     if body.get("success") and body.get("result", {}).get("status") == "active":
         return True, tn("Token valid and active")
     errors = "; ".join(e.get("message", "") for e in body.get("errors", [])) or f"HTTP {r.status_code}"
@@ -148,7 +168,7 @@ async def verify_token(token: str) -> tuple[bool, str]:
 async def list_zones(token: str) -> list[dict]:
     async with httpx.AsyncClient(timeout=20) as client:
         r = await client.get(f"{API}/zones", headers=_headers(token), params={"per_page": 50})
-    body = r.json()
+    body = _json(r)
     if not body.get("success"):
         raise RuntimeError(f"Cloudflare: {body.get('errors')}")
     return [{"id": z["id"], "name": z["name"], "status": z["status"]} for z in body["result"]]
@@ -162,7 +182,7 @@ async def list_web_records(token: str, zone_id: str) -> list[dict]:
         while True:
             r = await client.get(f"{API}/zones/{zone_id}/dns_records", headers=_headers(token),
                                  params={"per_page": 100, "page": page})
-            body = r.json()
+            body = _json(r)
             if not body.get("success"):
                 raise RuntimeError(f"Cloudflare: {body.get('errors')}")
             for rec in body["result"]:
@@ -222,10 +242,10 @@ async def ensure_origin_header(token: str, zone_id: str, secret: str) -> str:
         r = await c.get(f"{base}/phases/{_PHASE}/entrypoint")
         if r.status_code == 404:
             r = await c.put(f"{base}/phases/{_PHASE}/entrypoint", json={"rules": [rule]})
-            if not r.json().get("success"):
-                raise RuntimeError(tn("Cloudflare rejected the rule: {error}", error=_cf_error(r.json(), r.status_code)))
+            if not _json(r).get("success"):
+                raise RuntimeError(tn("Cloudflare rejected the rule: {error}", error=_cf_error(_json(r), r.status_code)))
             return "creada"
-        body = r.json()
+        body = _json(r)
         if not body.get("success"):
             raise RuntimeError(f"Cloudflare: {_cf_error(body, r.status_code)}")
         ruleset = body["result"]
@@ -240,6 +260,6 @@ async def ensure_origin_header(token: str, zone_id: str, secret: str) -> str:
                 return "sin cambios"
             r = await c.patch(f"{base}/{ruleset['id']}/rules/{current['id']}", json=rule)
             outcome = "actualizada"
-        if not r.json().get("success"):
-            raise RuntimeError(tn("Cloudflare rejected the rule: {error}", error=_cf_error(r.json(), r.status_code)))
+        if not _json(r).get("success"):
+            raise RuntimeError(tn("Cloudflare rejected the rule: {error}", error=_cf_error(_json(r), r.status_code)))
         return outcome

@@ -45,6 +45,11 @@ def _alert_items(state, now: datetime) -> list[Problem]:
         if key == "feed_down":
             out.append(Problem(key, "error", tr("The block feed cannot be read: automatic switching is blind"),
                                since, "/ajustes/cambio#feed", _settings("Automatic switching")))
+        elif key == "feed_stale":
+            last = state.feed.last_update if state.feed is not None else since
+            out.append(Problem(key, "warn", tr("The block feed answers with old data: automatic switching is "
+                                               "not deciding"), last, "/ajustes/cambio#feed",
+                               _settings("Automatic switching")))
         elif key.startswith("cf_read:"):
             cred_id = key.removeprefix("cf_read:")
             try:
@@ -102,11 +107,6 @@ def open_problems(state, now: datetime | None = None) -> list[Problem]:
 
     if (fw := _firewall_item(state, now)) is not None:
         items.append(fw)
-
-    if state.feed_stale_alerted and state.feed is not None:
-        items.append(Problem("feed_stale", "warn", tr("The block feed answers with old data: automatic switching is "
-                                                      "not deciding"),
-                             state.feed.last_update, "/ajustes/cambio#feed", _settings("Automatic switching")))
 
     from .origin_health import FAILS_TO_ALERT, INTERVAL
     for health in state.origin_health.values():

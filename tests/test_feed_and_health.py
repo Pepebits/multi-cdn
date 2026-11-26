@@ -420,6 +420,24 @@ def test_cloudflare_html_error_page_does_not_stop_the_read(cf_state, monkeypatch
     assert "example.com" in cf_state.cf_sync_errors and cf_state.cf_sync_at is not None
 
 
+def test_cloudflare_outage_alert_says_so_instead_of_blaming_the_token(cf_state, monkeypatch):
+    async def outage(token, zone_id):
+        raise tasks.cf.CloudflareUnavailable(502)
+    monkeypatch.setattr(tasks.cf, "list_web_records", outage)
+    asyncio.run(tasks.refresh_cloudflare(cf_state, alert=False))
+    assert "example.com" in cf_state.cf_outage
+    tasks.check_cloudflare_read(cf_state, T0)
+    tasks.check_cloudflare_read(cf_state, T0 + timedelta(minutes=9))
+    (text,) = summaries(cf_state)
+    assert text.startswith("La API de Cloudflare no responde") and "HTTP 502" in text
+    assert "cloudflarestatus.com" in text and "revisa el token" not in text
+    cf_state.result["fail"] = False
+    monkeypatch.undo()
+    monkeypatch.setattr(tasks.cf, "list_web_records", lambda *a: asyncio.sleep(0, []))
+    asyncio.run(tasks.refresh_cloudflare(cf_state, alert=False))
+    assert "example.com" not in cf_state.cf_outage
+
+
 def test_cloudflare_read_without_alerts_from_the_cli(cf_state):
     for _ in range(2):
         asyncio.run(tasks.refresh_cloudflare(cf_state, alert=False))

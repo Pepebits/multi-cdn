@@ -137,7 +137,8 @@ def test_stale_feed_and_failed_heartbeat_are_warnings(client, monkeypatch):
     monkeypatch.setattr("app.firewall_status.read", lambda: None)
     state = client.app.state.mc
     state.feed = feed([])
-    state.feed_stale_alerted = True
+    from app import alerts
+    alerts.problem(state, "feed_stale", "stale", now=NOW)
     from app.heartbeat import Beat
     state.last_beat = Beat(NOW, True, "HTTP 500", "")
     items = open_problems(state, NOW)
