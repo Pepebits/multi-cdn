@@ -13,6 +13,7 @@
 #   multicdn-firewall.sh apply         descarga, valida y aplica (nftables + Caddy + estado)
 #   multicdn-firewall.sh print         muestra las reglas nftables que aplicaría
 #   multicdn-firewall.sh print-caddy   muestra el fichero de rangos para Caddy
+#   multicdn-firewall.sh restore       al arrancar: carga las últimas reglas buenas sin red
 #   multicdn-firewall.sh status        reglas cargadas y contadores
 #   multicdn-firewall.sh remove        quita la tabla (vuelve a dejar los puertos abiertos)
 #
@@ -269,6 +270,13 @@ case $cmd in
     write_status
     log "aplicado: $(wc -l < "$tmp/all4") rangos IPv4 y $(wc -l < "$tmp/all6") IPv6 (Cloudflare $(wc -l < "$tmp/cf4")+$(wc -l < "$tmp/cf6"), Gcore $(wc -l < "$tmp/gc4")+$(wc -l < "$tmp/gc6")) · Caddy: ${CADDY_STATE:-—}"
     ;;
+  restore)
+    # Unidad multicdn-firewall-boot.service: antes de la red y de Caddy, sin descargar nada, para
+    # que 80/443 no queden abiertos tras un reinicio hasta que el temporizador haga «apply».
+    need nft
+    if nft list table inet $TABLE >/dev/null 2>&1; then log "reglas ya cargadas"; exit 0; fi
+    restore_previous || exit 1
+    ;;
   status)
     nft list chain inet $TABLE ingress 2>/dev/null || { echo "sin reglas cargadas"; exit 1; }
     [[ -f $STATE_DIR/status.json ]] && cat "$STATE_DIR/status.json"
@@ -277,5 +285,5 @@ case $cmd in
     nft delete table inet $TABLE 2>/dev/null && log "reglas quitadas: los puertos web vuelven a estar abiertos" || log "no había reglas"
     ;;
   *)
-    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

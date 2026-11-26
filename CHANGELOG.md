@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Firewall at boot.** New `multicdn-firewall-boot.service` and `multicdn-firewall.sh restore`:
+  the last good rules are loaded before the network, Docker and Caddy start, with no download.
+  Before, nftables rules did not survive a reboot and 80/443 stayed open to anyone until the
+  timer ran (up to ~30 min). Install it on the server (deploy/README.md §9.3).
+
+### Fixed
+- **The "feed with old data" alert is no longer repeated after a restart.** Whether it was
+  already sent is now stored in the database (like the "feed down" alert), not in memory.
+- **A Cloudflare outage is called an outage.** When the Cloudflare API answers with an error page
+  instead of data, the alert says "the Cloudflare API is not answering (HTTP 5xx) … probably an
+  outage on their side (cloudflarestatus.com)" and that the sites keep working, instead of
+  "Expecting value: line 1 column 1" and "check the token".
+
 ## [0.3.6] - 2026-11-23
 
 ### Added

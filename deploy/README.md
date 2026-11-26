@@ -308,12 +308,19 @@ Check that your sites still load through Cloudflare and that `client_ip` in Cadd
 the visitor's IP, not the edge's. Then enable automatic updates of the ranges:
 
 ```bash
-sudo install -m 644 deploy/firewall/multicdn-firewall.{service,timer} \
+sudo install -m 644 deploy/firewall/multicdn-firewall{,-boot}.service deploy/firewall/multicdn-firewall.timer \
   deploy/firewall/multicdn-firewall-refresh.path /etc/systemd/system/
 sudo nano /etc/systemd/system/multicdn-firewall-refresh.path   # only if data/ is not in /var/www/multi-cdn
 sudo systemctl daemon-reload
 sudo systemctl enable --now multicdn-firewall.timer multicdn-firewall-refresh.path
+sudo systemctl enable multicdn-firewall-boot.service
 ```
+
+nftables rules do not survive a reboot, and the timer can take up to half an hour after boot.
+`multicdn-firewall-boot.service` closes that gap: it loads the last good rules
+(`multicdn-firewall.sh restore`, no download) before the network, Docker and Caddy start.
+Check it after the next reboot with `systemctl status multicdn-firewall-boot` and
+`sudo multicdn-firewall.sh status`.
 
 The ranges refresh every 24 hours, right before each switch to Gcore and every hour while a
 domain is served by Gcore. A failed or suspicious download (empty, or less than half the
