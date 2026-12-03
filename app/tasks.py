@@ -4,6 +4,7 @@ de bloqueos y lanzar el motor de conmutación. `main.lifespan` las arranca con `
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 from collections import Counter
@@ -32,7 +33,7 @@ DNS_INTERVAL = 60
 CF_SYNC_INTERVAL = 300
 PRUNE_INTERVAL = 6 * 3600
 RENEW_INTERVAL = 24 * 3600
-CALENDAR_INTERVAL = 3 * 3600
+CALENDAR_INTERVAL = 3600  # only checks: each source is asked when its own period is due
 USAGE_INTERVAL = 3600
 BACKUP_INTERVAL = 24 * 3600
 HEARTBEAT_INTERVAL = 300
@@ -119,17 +120,56 @@ def check_stale_feed(state: State, now: datetime | None = None) -> None:
         alerts.clear(state, "feed_stale", tn("Block feed up to date again"), now=now)
 
 
+CALENDAR_READS = {"ESPN": ("calendar_read:espn", match_calendar.ESPN_EVERY),
+                  "football-data.org": ("calendar_read:football_data", match_calendar.FD_EVERY)}
+
+
+def calendar_read(state: State, source: str) -> match_calendar.SourceCache:
+    """The last read of a source survives restarts, so a restart does not ask it again."""
+    if source not in state.calendar_reads:
+        key, every = CALENDAR_READS[source]
+        raw = state.events.get_value(key)
+        try:
+            cache = match_calendar.SourceCache.from_json(every, json.loads(raw)) if raw else None
+        except (ValueError, KeyError, TypeError):
+            cache = None
+        state.calendar_reads[source] = cache or match_calendar.SourceCache(every)
+    return state.calendar_reads[source]
+
+
+def forget_calendar_read(state: State, source: str) -> None:
+    """Next refresh asks the source again (e.g. a new football-data.org key)."""
+    state.calendar_reads.pop(source, None)
+    key, _every = CALENDAR_READS[source]
+    state.events.set_value(key, "")
+
+
 async def refresh_calendar(state: State) -> None:
     was_down = state.calendar_error is not None
+    espn, fd = calendar_read(state, "ESPN"), calendar_read(state, "football-data.org")
     try:
-        previous = state.calendar.sources if state.calendar else {}
-        state.calendar = await match_calendar.fetch_calendar(
-            state.http, football_data_token=state.secrets.get("football_data_token"))
+        try:
+            state.calendar = await match_calendar.fetch_calendar(
+                state.http, football_data_token=state.secrets.get("football_data_token"), espn=espn, football_data=fd)
+        finally:
+            for source, cache in (("ESPN", espn), ("football-data.org", fd)):
+                state.events.set_value(CALENDAR_READS[source][0], json.dumps(cache.to_json()))
         state.calendar_error = None
         for source, result in state.calendar.sources.items():
-            if result != "ok" and previous.get(source, "ok") == "ok":
-                state.events.add(actor="auto", kind="alert", summary=tn("Calendar: {source} is not responding ({result}); using the other source",
-                                                                                 source=source, result=result[:120]))
+            key = f"calendar_source:{source}"
+            if result == "ok":
+                alerts.clear(state, key, lambda lasted, source=source: tn(
+                    "Calendar: {source} is responding again (failing for {minutes} min)",
+                    source=source, minutes=alerts.minutes(lasted)))
+            elif calendar_read(state, source).failures < 2:
+                continue  # alert once the retry has failed too
+            elif source == "ESPN":  # the only source with LaLiga Hypermotion
+                alerts.problem(state, key, tn(
+                    "Calendar: ESPN is not responding ({result}); LaLiga Hypermotion matches are not covered "
+                    "(football-data.org only has LaLiga)", result=result[:120]))
+            else:
+                alerts.problem(state, key, tn("Calendar: {source} is not responding ({result}); using the other source",
+                                              source=source, result=result[:120]))
     except Exception as exc:  # fuente no oficial: si cae se sigue con el feed de bloqueos
         state.calendar_error = f"{type(exc).__name__}: {exc}"
         log.warning("match calendar unavailable: %s", state.calendar_error)
@@ -214,8 +254,15 @@ def check_block_transitions(state: State, now: datetime | None = None) -> None:
                 summary = tn("Block ended on its Cloudflare IPs")
             elif is_auto:
                 mins = int(failover.return_after(state, cfg.priority).total_seconds() // 60)
-                summary = tn("Block ended on its Cloudflare IPs; automatic return to Cloudflare after {mins} min without blocks",
-                             mins=mins)
+                match = (state.calendar.active(now, failover.match_lead(state, cfg.priority))
+                         if state.calendar and cfg.policy == "preventive" else None)
+                if match:  # the match window keeps it on Gcore: say so instead of promising a return
+                    summary = tn("Block ended on its Cloudflare IPs; it stays on Gcore during the {match} match, "
+                                 "then returns to Cloudflare after {mins} min without blocks",
+                                 match=f"{match.competition} ({match.name}, {match.kickoff:%H:%M} UTC)", mins=mins)
+                else:
+                    summary = tn("Block ended on its Cloudflare IPs; automatic return to Cloudflare after {mins} min without blocks",
+                                 mins=mins)
             else:
                 summary = tn("Block ended on its Cloudflare IPs; it can now return to Cloudflare")
             state.events.add(actor="auto", kind="alert", domain=d.name, summary=summary, code=event_codes.BLOCK_END)

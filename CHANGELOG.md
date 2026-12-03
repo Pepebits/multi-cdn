@@ -13,6 +13,18 @@ All notable changes to this project are documented here. The format follows
   timer ran (up to ~30 min). Install it on the server (deploy/README.md §9.3).
 
 ### Fixed
+- **Match calendar: ESPN was refusing the server (HTTP 403 from Akamai since 2 Dec).** The panel
+  asked ESPN 20 times every 3 h (one day per request). Now it asks `site.web.api.espn.com` for the
+  whole month in one request per league, **once a day**: 2 requests a day (4 when the next 8
+  days cross into the next month). If it fails, one retry an hour later and nothing more until
+  the next day; the last good read (kept in the database, so a restart does not ask again)
+  still counts for 72 h. football-data.org works the same way, every 8 h instead of every 3 h
+  (3 requests a day instead of 8); saving a new key still checks it at once.
+- **ESPN down is a visible problem.** It is the only source with LaLiga Hypermotion, so when the
+  retry fails too the alert says those matches are not covered, it shows in the overview's open problems, and a second
+  alert says when it answers again. The same applies to football-data.org.
+- **"Block ended" no longer promises a return during a match.** When a match window keeps the
+  domain on Gcore, the alert says so and names the match.
 - **The "feed with old data" alert is no longer repeated after a restart.** Whether it was
   already sent is now stored in the database (like the "feed down" alert), not in memory.
 - **A Cloudflare outage is called an outage.** When the Cloudflare API answers with an error page

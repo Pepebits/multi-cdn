@@ -45,6 +45,11 @@ def _alert_items(state, now: datetime) -> list[Problem]:
         if key == "feed_down":
             out.append(Problem(key, "error", tr("The block feed cannot be read: automatic switching is blind"),
                                since, "/ajustes/cambio#feed", _settings("Automatic switching")))
+        elif key.startswith("calendar_source:"):
+            source = key.removeprefix("calendar_source:")
+            text = (tr("Match calendar: ESPN is not responding, LaLiga Hypermotion matches are not covered")
+                    if source == "ESPN" else tr("Match calendar: {source} is not responding", source=source))
+            out.append(Problem(key, "warn", text, since, "/ajustes/cambio#calendario", _settings("Automatic switching")))
         elif key == "feed_stale":
             last = state.feed.last_update if state.feed is not None else since
             out.append(Problem(key, "warn", tr("The block feed answers with old data: automatic switching is "

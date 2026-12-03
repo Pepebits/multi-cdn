@@ -60,6 +60,7 @@ class State:
     cf_live: dict[str, dict[str, Any]] = field(default_factory=dict)  # hostname -> registro actual en Cloudflare (to_backup, target)
     calendar: match_calendar.Calendar | None = None
     calendar_error: str | None = None
+    calendar_reads: dict[str, match_calendar.SourceCache] = field(default_factory=dict)  # source -> last read (settings)
     gcore_usage: dict[int, Usage] = field(default_factory=dict)  # id de credencial -> consumo
     stats_cache: dict[str, tuple[datetime, Any]] = field(default_factory=dict)  # clave -> (momento, valor)
     last_beat: Beat | None = None  # último aviso externo enviado

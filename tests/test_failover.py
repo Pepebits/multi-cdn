@@ -287,6 +287,22 @@ def test_preventive_switches_before_a_match_and_waits_after_it(st):
     assert len(sw) == 2 and sw[0].transition == "GCORE → CF"
 
 
+def test_block_end_during_a_match_window_says_it_stays_on_gcore(st):
+    from app.tasks import check_block_transitions
+    st.engine.remember_ips("example.com", [CF_IP])
+    st.resolutions = {h: Resolution(h, ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore")
+                      for h in ("example.com", "www.example.com")}
+    now = datetime.now(UTC)
+    st.calendar = calendar_at(now + timedelta(minutes=30))
+    st.feed = feed(True, now)
+    check_block_transitions(st, now)
+    st.feed = feed(False, now)
+    check_block_transitions(st, now)
+    check_block_transitions(st, now + timedelta(minutes=11))
+    end = st.events.list(limit=1)[0]
+    assert end.code == "block_end" and "sigue en Gcore durante el partido de LaLiga (Celta Vigo – Levante" in end.summary
+
+
 def test_reactive_ignores_the_calendar(st):
     st.store.upsert_domain("example.com", policy="reactive", priority="critical")
     st.reload()
