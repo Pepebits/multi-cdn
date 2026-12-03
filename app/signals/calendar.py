@@ -66,7 +66,8 @@ class Calendar:
         return next((m for m in self.matches if m.kickoff > now), None)
 
     def is_stale(self, now: datetime | None = None) -> bool:
-        return (now or datetime.now(UTC)) - self.fetched_at > timedelta(hours=24)
+        """fetched_at is when its newest source was read (ESPN only daily): older than KEEP is stale."""
+        return (now or datetime.now(UTC)) - self.fetched_at > KEEP
 
 
 def parse_scoreboard(payload: dict, competition: str) -> list[Match]:
@@ -119,17 +120,26 @@ class SourceCache:
     def status(self) -> str:
         return "ok" if self.failures == 0 and self.read_at else (self.error or "?")
 
-    async def read(self, fetch: Callable[[], Awaitable[list[Match]]], now: datetime) -> bool:
-        """Calls fetch if due. Returns whether it asked the source."""
+    def recent(self, now: datetime) -> bool:
+        return self.read_at is not None and now - self.read_at < KEEP
+
+    async def read(self, fetch: Callable[[], Awaitable[list[Match]]], now: datetime,
+                   before: Callable[[], None] | None = None) -> bool:
+        """Calls fetch if due. Returns whether it asked the source.
+
+        The attempt counts as failed until the answer arrives, and `before` saves that first: a
+        crash or restart mid-request, or any unexpected error, can never mean asking again early."""
         if not self.due(now):
             return False
         if self.failures >= 2:  # a new period: the retry counter starts again
             self.failures = 0
+        self.failed_at, self.failures, self.error = now, self.failures + 1, "interrupted before an answer"
+        if before is not None:
+            before()
         try:
             self.matches = await fetch()
-            self.read_at, self.failures, self.error = now, 0, None
-        except (httpx.HTTPError, ValueError, KeyError, RuntimeError) as exc:
-            self.failed_at, self.failures = now, self.failures + 1
+            self.read_at, self.failures, self.failed_at, self.error = now, 0, None, None
+        except Exception as exc:  # any failure (also a reshaped answer) uses up this attempt
             self.error = str(exc) if isinstance(exc, RuntimeError) else f"{type(exc).__name__}: {exc}"
         return True
 
@@ -141,10 +151,24 @@ class SourceCache:
 
     @classmethod
     def from_json(cls, every: timedelta, data: dict) -> SourceCache:
-        when = lambda v: datetime.fromisoformat(v) if v else None  # noqa: E731
-        return cls(every, [Match(c, h, a, datetime.fromisoformat(k), st) for c, h, a, k, st in data.get("matches", [])],
-                   when(data.get("read_at")), when(data.get("failed_at")), int(data.get("failures", 0)),
-                   data.get("error"))
+        """Raises ValueError on anything that is not a row this class wrote."""
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+
+        def aware(v: str) -> datetime:
+            moment = datetime.fromisoformat(v)
+            if moment.tzinfo is None:
+                raise ValueError("naive datetime")
+            return moment
+
+        def when(v: str | None) -> datetime | None:
+            return aware(v) if v else None
+        cache = cls(every, [Match(c, h, a, aware(k), st) for c, h, a, k, st in data.get("matches", [])],
+                    when(data.get("read_at")), when(data.get("failed_at")), int(data.get("failures", 0)),
+                    data.get("error"))
+        if cache.failures and cache.failed_at is None:
+            raise ValueError("failures without failed_at")
+        return cache
 
 
 def espn_cache() -> SourceCache:
@@ -192,22 +216,26 @@ def merge(primary: list[Match], extra: list[Match]) -> list[Match]:
 
 async def fetch_calendar(client: httpx.AsyncClient, now: datetime | None = None,
                          football_data_token: str | None = None, espn: SourceCache | None = None,
-                         football_data: SourceCache | None = None) -> Calendar:
+                         football_data: SourceCache | None = None,
+                         before: Callable[[], None] | None = None) -> Calendar:
     """Each source through its cache (fresh ones if none given): ESPN once a day, football-data.org
     every 8 h, each with one retry. A recent good read counts even if the last attempt failed."""
     now = now or datetime.now(UTC)
     espn = espn if espn is not None else espn_cache()
-    await espn.read(lambda: _espn(client, now), now)
+    used = [espn]
+    await espn.read(lambda: _espn(client, now), now, before)
     sources = {"ESPN": espn.status}
-    matches = [espn.usable(now)]
     if football_data_token:
         fd = football_data if football_data is not None else fd_cache()
-        await fd.read(lambda: _football_data(client, football_data_token, now), now)
+        await fd.read(lambda: _football_data(client, football_data_token, now), now, before)
         sources["football-data.org"] = fd.status
-        matches.append(fd.usable(now))
-    if not any(matches) and "ok" not in sources.values():
+        used.append(fd)
+    recent = [c for c in used if c.recent(now)]  # an empty read (off-season) is still data
+    if not recent:
         raise RuntimeError("; ".join(f"{k}: {v}" for k, v in sources.items()))
-    return Calendar(merge(*matches) if len(matches) == 2 else matches[0], sources=sources)
+    matches = [c.usable(now) for c in used]
+    newest = max(c.read_at for c in recent if c.read_at)
+    return Calendar(merge(*matches) if len(matches) == 2 else matches[0], fetched_at=newest, sources=sources)
 
 
 async def fetch_past_laliga(client: httpx.AsyncClient, token: str, start: datetime, end: datetime) -> list[Match]:

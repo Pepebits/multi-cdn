@@ -177,3 +177,6 @@ def test_boot_unit_runs_before_the_network_and_caddy():
     before = next(line for line in unit.splitlines() if line.startswith("Before="))
     assert {"network-pre.target", "caddy.service", "docker.service"} <= set(before.removeprefix("Before=").split())
     assert "DefaultDependencies=no" in unit and "WantedBy=multi-user.target" in unit
+    after = next(line for line in unit.splitlines() if line.startswith("After="))
+    assert "nftables.service" in after  # its "flush ruleset" must not run after the restore
+    assert "Conflicts=shutdown.target" in unit

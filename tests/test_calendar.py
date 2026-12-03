@@ -143,7 +143,7 @@ def test_panel_saves_the_key_encrypted_and_shows_sources(client, monkeypatch):
     from app import tasks
     state = client.app.state.mc
 
-    async def fake_fetch(http, now=None, football_data_token=None, espn=None, football_data=None):
+    async def fake_fetch(http, now=None, football_data_token=None, espn=None, football_data=None, before=None):
         assert football_data_token == "fd-token-123"
         return calendar.Calendar([], sources={"ESPN": "ok", "football-data.org": "ok"})
     monkeypatch.setattr(tasks.match_calendar, "fetch_calendar", fake_fetch)
@@ -172,8 +172,8 @@ def test_espn_alert_comes_after_the_failed_retry_and_says_hypermotion_is_not_cov
     monkeypatch.setattr(tasks.match_calendar, "_espn", fake_espn)
     real = tasks.match_calendar.fetch_calendar
     monkeypatch.setattr(tasks.match_calendar, "fetch_calendar",
-                        lambda http, football_data_token=None, espn=None, football_data=None: real(
-                            http, clock["now"], football_data_token="fd-token", espn=espn, football_data=football_data))
+                        lambda http, football_data_token=None, espn=None, football_data=None, before=None: real(
+                            http, clock["now"], football_data_token="fd-token", espn=espn, football_data=football_data, before=before))
     monkeypatch.setattr(tasks.match_calendar, "_football_data", lambda c, t, now: asyncio.sleep(0, []))
 
     def alerts_():
@@ -193,3 +193,101 @@ def test_espn_alert_comes_after_the_failed_retry_and_says_hypermotion_is_not_cov
     asyncio.run(tasks.refresh_calendar(state))
     assert alerts_()[0].startswith("Calendario: ESPN vuelve a responder")
     assert not any(p.key.startswith("calendar_source:") for p in open_problems(state))
+
+
+def test_an_unexpected_error_uses_up_the_attempt_too():
+    """A reshaped answer (TypeError, AttributeError…) counts as a failure: no read every hour."""
+    from datetime import timedelta
+    cache, calls = calendar.espn_cache(), []
+
+    async def reshaped():
+        calls.append(1)
+        raise TypeError("'NoneType' object is not subscriptable")
+    for hours in (0, 0.5, 1, 2, 3, 24):
+        asyncio.run(cache.read(reshaped, NOW + timedelta(hours=hours)))
+    assert len(calls) == 2 and cache.failures == 2 and cache.error.startswith("TypeError")
+    asyncio.run(cache.read(reshaped, NOW + timedelta(hours=25)))
+    assert len(calls) == 3
+
+
+def test_the_attempt_is_saved_before_the_request():
+    """A crash mid-request leaves a failed attempt saved, never a clean slate that asks again."""
+    cache, saved = calendar.espn_cache(), []
+
+    async def hangs():
+        saved_row = saved[-1]
+        assert saved_row["failures"] == 1 and saved_row["failed_at"]  # already on disk
+        raise KeyboardInterrupt  # the process dies here
+    with pytest.raises(KeyboardInterrupt):
+        asyncio.run(cache.read(hangs, NOW, before=lambda: saved.append(cache.to_json())))
+    restarted = calendar.SourceCache.from_json(calendar.ESPN_EVERY, saved[-1])
+    assert not restarted.due(NOW) and restarted.error == "interrupted before an answer"
+
+
+def test_a_read_older_than_72_hours_no_longer_counts():
+    from datetime import timedelta
+    cache = calendar.espn_cache()
+    fetch(cache=cache)
+    assert len(fetch(now=NOW + timedelta(hours=71), cache=cache, espn_ok=False).matches) == 2
+    with pytest.raises(RuntimeError):
+        fetch(now=NOW + timedelta(hours=73), cache=cache, espn_ok=False)
+
+
+def test_an_empty_recent_read_is_still_a_calendar():
+    """Off-season: ESPN answered with no matches. A later failure must not make it "unavailable"."""
+    from datetime import timedelta
+    cache = calendar.espn_cache()
+    cache.read_at, cache.matches = NOW, []
+    cal = fetch(now=NOW + timedelta(hours=25), cache=cache, espn_ok=False)
+    assert cal.matches == [] and cal.fetched_at == NOW
+
+
+@pytest.mark.parametrize("raw", ["null", "[1, 2]", '{"failures": 1}', '{"read_at": "2026-11-08T12:00:00"}', "{"])
+def test_a_damaged_saved_read_starts_again_instead_of_stopping_the_calendar(client, raw):
+    from app import tasks
+    state = client.app.state.mc
+    state.calendar_reads.clear()
+    state.events.set_value("calendar_read:espn", raw)
+    cache = tasks.calendar_read(state, "ESPN")
+    assert cache.read_at is None and cache.failures == 0
+
+
+def test_concurrent_refreshes_ask_espn_once(client, monkeypatch):
+    from app import tasks
+    state = client.app.state.mc
+    state.calendar_reads.clear()
+    state.events.set_value("calendar_read:espn", "")
+    calls = []
+
+    async def slow_espn(http, now):
+        calls.append(1)
+        await asyncio.sleep(0.05)
+        return []
+    monkeypatch.setattr(tasks.match_calendar, "_espn", slow_espn)
+    monkeypatch.setattr(state.secrets, "get", lambda key: None)
+
+    async def both():
+        await asyncio.gather(tasks.refresh_calendar(state), tasks.refresh_calendar(state))
+    asyncio.run(both())
+    assert len(calls) == 1
+
+
+def test_saving_or_removing_the_football_data_key_does_not_ask_espn(client, monkeypatch):
+    from app import tasks
+    state = client.app.state.mc
+    espn_calls = []
+
+    async def espn(http, now):
+        espn_calls.append(1)
+        return []
+
+    async def fd(http, token, now):
+        return []
+    monkeypatch.setattr(tasks.match_calendar, "_espn", espn)
+    monkeypatch.setattr(tasks.match_calendar, "_football_data", fd)
+    asyncio.run(tasks.refresh_calendar(state))
+    assert len(espn_calls) == 1
+    r = client.post("/ajustes/cambio/football-data", data={"token": "fd-token-123"}, follow_redirects=True)
+    assert "Clave guardada y verificada" in r.text
+    client.post("/ajustes/cambio/football-data/quitar", follow_redirects=True)
+    assert len(espn_calls) == 1

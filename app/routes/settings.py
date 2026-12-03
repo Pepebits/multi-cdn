@@ -563,7 +563,8 @@ async def football_data_guardar(request: Request, token: str = Form("")):
     s.events.add(actor=_actor(request), kind="config", summary=tn("football-data.org key saved"))
     forget_calendar_read(s, "football-data.org")  # verify the new key now
     await refresh_calendar(s)
-    result = s.calendar.sources.get("football-data.org") if s.calendar else s.calendar_error
+    # If the refresh failed, s.calendar is the previous one: its status says nothing about this key.
+    result = s.calendar_error or (s.calendar.sources.get("football-data.org") if s.calendar else None)
     if result == "ok" and s.calendar is not None:
         msg = tr("Key saved and verified · {n} matches in the calendar", n=len(s.calendar.matches))
         return _card(url, "calendario", ok=_with_env_warning(msg, reason, "FOOTBALL_DATA_TOKEN"))

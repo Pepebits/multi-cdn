@@ -303,6 +303,22 @@ def test_block_end_during_a_match_window_says_it_stays_on_gcore(st):
     assert end.code == "block_end" and "sigue en Gcore durante el partido de LaLiga (Celta Vigo – Levante" in end.summary
 
 
+def test_block_end_ignores_a_stale_calendar_like_the_engine(st):
+    from app.tasks import check_block_transitions
+    st.engine.remember_ips("example.com", [CF_IP])
+    st.resolutions = {h: Resolution(h, ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore")
+                      for h in ("example.com", "www.example.com")}
+    now = datetime.now(UTC)
+    st.calendar = calendar_at(now + timedelta(minutes=30))
+    st.calendar.fetched_at = now - timedelta(days=4)
+    st.feed = feed(True, now)
+    check_block_transitions(st, now)
+    st.feed = feed(False, now)
+    check_block_transitions(st, now)
+    check_block_transitions(st, now + timedelta(minutes=11))
+    assert "durante el partido" not in st.events.list(limit=1)[0].summary
+
+
 def test_reactive_ignores_the_calendar(st):
     st.store.upsert_domain("example.com", policy="reactive", priority="critical")
     st.reload()

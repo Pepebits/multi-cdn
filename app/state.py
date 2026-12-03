@@ -68,6 +68,7 @@ class State:
     engine: EngineStore = field(init=False)
     engine_ok_at: datetime | None = None  # último ciclo completo del motor sin errores
     engine_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    calendar_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     cf_ok_at: dict[str, datetime] = field(default_factory=dict)  # dominio -> última lectura correcta de Cloudflare
     feed_etag: str | None = None  # ETag of the last feed read (conditional GET)

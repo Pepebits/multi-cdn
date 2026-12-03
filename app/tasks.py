@@ -131,7 +131,8 @@ def calendar_read(state: State, source: str) -> match_calendar.SourceCache:
         raw = state.events.get_value(key)
         try:
             cache = match_calendar.SourceCache.from_json(every, json.loads(raw)) if raw else None
-        except (ValueError, KeyError, TypeError):
+        except Exception:  # a damaged row: start again rather than stop the calendar
+            log.warning("calendar: ignoring a damaged %s row", key)
             cache = None
         state.calendar_reads[source] = cache or match_calendar.SourceCache(every)
     return state.calendar_reads[source]
@@ -144,16 +145,29 @@ def forget_calendar_read(state: State, source: str) -> None:
     state.events.set_value(key, "")
 
 
+def save_calendar_reads(state: State) -> None:
+    for source, cache in state.calendar_reads.items():
+        state.events.set_value(CALENDAR_READS[source][0], json.dumps(cache.to_json()))
+
+
 async def refresh_calendar(state: State) -> None:
+    """One at a time: the hourly loop and the settings routes never ask a source twice."""
+    async with state.calendar_lock:
+        await _refresh_calendar(state)
+
+
+async def _refresh_calendar(state: State) -> None:
     was_down = state.calendar_error is not None
-    espn, fd = calendar_read(state, "ESPN"), calendar_read(state, "football-data.org")
     try:
+        espn, fd = calendar_read(state, "ESPN"), calendar_read(state, "football-data.org")
         try:
+            # Each attempt is saved before its request (before=): if saving fails, nothing is asked.
             state.calendar = await match_calendar.fetch_calendar(
-                state.http, football_data_token=state.secrets.get("football_data_token"), espn=espn, football_data=fd)
+                state.http, football_data_token=state.secrets.get("football_data_token"), espn=espn,
+                football_data=fd, before=lambda: save_calendar_reads(state))
         finally:
-            for source, cache in (("ESPN", espn), ("football-data.org", fd)):
-                state.events.set_value(CALENDAR_READS[source][0], json.dumps(cache.to_json()))
+            with suppress(Exception):
+                save_calendar_reads(state)
         state.calendar_error = None
         for source, result in state.calendar.sources.items():
             key = f"calendar_source:{source}"
@@ -254,8 +268,9 @@ def check_block_transitions(state: State, now: datetime | None = None) -> None:
                 summary = tn("Block ended on its Cloudflare IPs")
             elif is_auto:
                 mins = int(failover.return_after(state, cfg.priority).total_seconds() // 60)
-                match = (state.calendar.active(now, failover.match_lead(state, cfg.priority))
-                         if state.calendar and cfg.policy == "preventive" else None)
+                calendar = state.calendar
+                match = (calendar.active(now, failover.match_lead(state, cfg.priority))
+                         if calendar and not calendar.is_stale(now) and cfg.policy == "preventive" else None)
                 if match:  # the match window keeps it on Gcore: say so instead of promising a return
                     summary = tn("Block ended on its Cloudflare IPs; it stays on Gcore during the {match} match, "
                                  "then returns to Cloudflare after {mins} min without blocks",
@@ -357,12 +372,14 @@ def check_cloudflare_read(state: State, now: datetime | None = None) -> None:
             alerts.problem(state, key, tn(
                 'Cloudflare API is not answering for the credential "{label}" ({error}): {n} domain(s) affected. '
                 "Switching would fail until it recovers; the sites keep working through Cloudflare",
-                label=label, error=state.cf_sync_errors[failing[0]], n=len(failing)), after=CF_READ_AFTER, now=now)
+                label=label, error=state.cf_sync_errors[failing[0]], n=len(failing)), after=CF_READ_AFTER,
+                fingerprint="outage", now=now)
         elif failing:
             alerts.problem(state, key, tn(
                 'Cloudflare cannot be read with the credential "{label}" ({error}): {n} domain(s) affected. '
                 "Switching would fail; check the token in Settings",
-                label=label, error=state.cf_sync_errors[failing[0]], n=len(failing)), after=CF_READ_AFTER, now=now)
+                label=label, error=state.cf_sync_errors[failing[0]], n=len(failing)), after=CF_READ_AFTER,
+                fingerprint="token", now=now)
         else:
             alerts.clear(state, key, lambda lasted, label=label: tn(
                 'Cloudflare can be read again with the credential "{label}" (failing for {minutes} min)',

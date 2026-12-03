@@ -116,7 +116,7 @@ def test_feed_interval_fast_conditions(quiet):
     quiet.calendar = Calendar([Match("LaLiga", "Home", "Away", T0 + lead_max - timedelta(minutes=1), "STATUS_SCHEDULED")],
                               fetched_at=T0)
     cases.append(tasks.feed_interval(quiet, T0))  # match window (longest lead)
-    quiet.calendar = Calendar([], fetched_at=T0 - timedelta(days=2))
+    quiet.calendar = Calendar([], fetched_at=T0 - timedelta(days=4))  # older than calendar.KEEP
     cases.append(tasks.feed_interval(quiet, T0))  # expired calendar
     quiet.calendar = Calendar([], fetched_at=T0)
     assert tasks.feed_interval(quiet, T0) == 300
@@ -436,6 +436,23 @@ def test_cloudflare_outage_alert_says_so_instead_of_blaming_the_token(cf_state, 
     monkeypatch.setattr(tasks.cf, "list_web_records", lambda *a: asyncio.sleep(0, []))
     asyncio.run(tasks.refresh_cloudflare(cf_state, alert=False))
     assert "example.com" not in cf_state.cf_outage
+
+
+def test_cloudflare_outage_that_turns_into_a_token_error_alerts_again(cf_state, monkeypatch):
+    async def outage(token, zone_id):
+        raise tasks.cf.CloudflareUnavailable(502)
+    monkeypatch.setattr(tasks.cf, "list_web_records", outage)
+    asyncio.run(tasks.refresh_cloudflare(cf_state, alert=False))
+    tasks.check_cloudflare_read(cf_state, T0)
+    tasks.check_cloudflare_read(cf_state, T0 + timedelta(minutes=9))
+
+    async def rejected(token, zone_id):
+        raise RuntimeError("Cloudflare: Invalid token")
+    monkeypatch.setattr(tasks.cf, "list_web_records", rejected)
+    asyncio.run(tasks.refresh_cloudflare(cf_state, alert=False))
+    tasks.check_cloudflare_read(cf_state, T0 + timedelta(minutes=10))
+    texts = summaries(cf_state)
+    assert len(texts) == 2 and "revisa el token" in texts[0] and texts[1].startswith("La API de Cloudflare no responde")
 
 
 def test_cloudflare_read_without_alerts_from_the_cli(cf_state):

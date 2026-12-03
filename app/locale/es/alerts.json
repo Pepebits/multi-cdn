@@ -72,5 +72,5 @@
   "Turn off": "Desactivar",
   "Turn on": "Activar",
   "Cloudflare API is not answering for the credential \"{label}\" ({error}): {n} domain(s) affected. Switching would fail until it recovers; the sites keep working through Cloudflare": "La API de Cloudflare no responde para la credencial «{label}» ({error}): {n} dominio(s) afectado(s). El cambio fallaría hasta que se recupere; las webs siguen funcionando a través de Cloudflare",
-  "Cloudflare API answered HTTP {status} without data: probably an outage on their side (cloudflarestatus.com)": "la API de Cloudflare respondió HTTP {status} sin datos: probablemente una caída suya (cloudflarestatus.com)"
+  "Cloudflare API answered HTTP {status}: probably an outage on their side (cloudflarestatus.com)": "la API de Cloudflare respondió HTTP {status}: probablemente una caída suya (cloudflarestatus.com)"
 }

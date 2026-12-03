@@ -26,16 +26,18 @@ def is_tunnel_target(content: str) -> bool:
 
 
 class CloudflareUnavailable(RuntimeError):
-    """The API answered without its JSON (an HTML error page, usually a 5xx): a Cloudflare outage,
-    not a token problem."""
+    """The API answered a 5xx or 429, or without its JSON (an HTML error page): a Cloudflare outage
+    or overload, not a token problem."""
 
     def __init__(self, status: int):
         self.status = status
-        super().__init__(tn("Cloudflare API answered HTTP {status} without data: probably an outage on their side "
+        super().__init__(tn("Cloudflare API answered HTTP {status}: probably an outage on their side "
                             "(cloudflarestatus.com)", status=status))
 
 
 def _json(r: httpx.Response) -> dict:
+    if r.status_code >= 500 or r.status_code == 429:  # their side, even with a JSON body
+        raise CloudflareUnavailable(r.status_code)
     try:
         body = r.json()
     except ValueError:
