@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.8] - 2026-12-04
+
+### Security
+- **Alpine packages upgraded in the image** (`apk upgrade` at build time): busybox 1.37.0-r32
+  and OpenSSL 3.5.10 fix CVE-2026-140044, CVE-2026-107494 and CVE-2026-124709, found by the
+  image scan. 0.3.7 was tagged but its image was never published because of them; 0.3.8 ships
+  everything below.
+
 ## [0.3.7] - 2026-12-04
 
 ### Added

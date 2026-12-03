@@ -12,8 +12,10 @@ RUN uv sync --frozen --no-dev --no-install-project \
     && find /app/.venv -name "*.pyi" -delete
 
 FROM python:3.15-alpine
+# Alpine security fixes published after the base image (the image scan fails on HIGH ones).
 # pip no se usa en ejecución; el sistema de ficheros es de solo lectura.
-RUN rm -rf /usr/local/lib/python3.15/site-packages/pip /usr/local/bin/pip* \
+RUN apk upgrade --no-cache \
+    && rm -rf /usr/local/lib/python3.15/site-packages/pip /usr/local/bin/pip* \
     && adduser -S -D -H -u 10001 -h /app -s /sbin/nologin multicdn \
     && mkdir -p /app/data /app/config && chown multicdn /app/data
 WORKDIR /app
