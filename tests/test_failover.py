@@ -287,6 +287,38 @@ def test_preventive_switches_before_a_match_and_waits_after_it(st):
     assert len(sw) == 2 and sw[0].transition == "GCORE → CF"
 
 
+def test_block_end_during_a_match_window_says_it_stays_on_gcore(st):
+    from app.tasks import check_block_transitions
+    st.engine.remember_ips("example.com", [CF_IP])
+    st.resolutions = {h: Resolution(h, ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore")
+                      for h in ("example.com", "www.example.com")}
+    now = datetime.now(UTC)
+    st.calendar = calendar_at(now + timedelta(minutes=30))
+    st.feed = feed(True, now)
+    check_block_transitions(st, now)
+    st.feed = feed(False, now)
+    check_block_transitions(st, now)
+    check_block_transitions(st, now + timedelta(minutes=11))
+    end = st.events.list(limit=1)[0]
+    assert end.code == "block_end" and "sigue en Gcore durante el partido de LaLiga (Celta Vigo – Levante" in end.summary
+
+
+def test_block_end_ignores_a_stale_calendar_like_the_engine(st):
+    from app.tasks import check_block_transitions
+    st.engine.remember_ips("example.com", [CF_IP])
+    st.resolutions = {h: Resolution(h, ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore")
+                      for h in ("example.com", "www.example.com")}
+    now = datetime.now(UTC)
+    st.calendar = calendar_at(now + timedelta(minutes=30))
+    st.calendar.fetched_at = now - timedelta(days=4)
+    st.feed = feed(True, now)
+    check_block_transitions(st, now)
+    st.feed = feed(False, now)
+    check_block_transitions(st, now)
+    check_block_transitions(st, now + timedelta(minutes=11))
+    assert "durante el partido" not in st.events.list(limit=1)[0].summary
+
+
 def test_reactive_ignores_the_calendar(st):
     st.store.upsert_domain("example.com", policy="reactive", priority="critical")
     st.reload()
@@ -371,7 +403,8 @@ def test_change_indicator_propagating_then_done(st):
 
 
 def test_change_indicator_pending_return_and_preventive_match(st):
-    now = datetime.now(UTC)
+    # Today at noon: near midnight the expected time would fall tomorrow and gain a date.
+    now = datetime.now(UTC).replace(hour=12, minute=0, second=0, microsecond=0)
     st.resolutions = {h: Resolution(h, ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore") for h in ("example.com", "www.example.com")}
     es = st.engine.get("example.com")
     es.clear_since = now - timedelta(minutes=10)
@@ -523,6 +556,23 @@ def test_stale_feed_alerts_once_and_on_recovery(st):
     check_stale_feed(st)
     alerts = [e.summary for e in st.events.list(limit=10) if e.kind == "alert"]
     assert len(alerts) == 2 and "datos viejos" in alerts[1] and "al día" in alerts[0]
+
+
+def test_stale_feed_alert_mark_is_kept_in_the_database(st):
+    """The "already alerted" mark is a settings row, not memory: a panel restart does not alert again."""
+    import os
+    import sqlite3
+
+    from app.tasks import check_stale_feed
+    st.feed = feed(False, datetime.now(UTC) - timedelta(hours=1))
+    check_stale_feed(st)
+    row = sqlite3.connect(os.environ["MULTICDN_DB"]).execute(
+        "SELECT value FROM settings WHERE key = 'alert:feed_stale'").fetchone()
+    assert row and '"alerted": true' in row[0]
+    st.feed = feed(False, datetime.now(UTC))
+    check_stale_feed(st)
+    assert sqlite3.connect(os.environ["MULTICDN_DB"]).execute(
+        "SELECT 1 FROM settings WHERE key = 'alert:feed_stale'").fetchone() is None
 
 
 # ---------------------------------------------------------------- domains that cannot switch (0.3.0)

@@ -8,7 +8,6 @@
   "At least 12 characters. Your other sessions will be closed.": "Mínimo 12 caracteres. Se cerrarán tus otras sesiones.",
   "At least 15 min between switches; with more than 4 switches in 6 h that domain is paused. A manual switch pauses it for 1 h. The <strong>manual</strong> policy never changes anything. With the feed down it can switch to Gcore for a match, but it does not return until the feed confirms there is no block. In dry run mode switches are only recorded.": "Mínimo 15 min entre cambios; con más de 4 cambios en 6 h se pausa ese dominio. Un cambio manual lo pausa 1 h. La política <strong>manual</strong> nunca cambia nada. Con el feed caído puede cambiar a Gcore por un partido, pero no vuelve hasta que el feed confirme que no hay bloqueo. En modo simulación los cambios solo se registran.",
   "Automatic CDN switching": "Cambio automático de CDN",
-  "Both sources are used at once: a match counts if it appears in either. With only one responding there is still a calendar. It is read every 3 h.": "Se usan las dos fuentes a la vez: un partido cuenta si aparece en cualquiera. Con una sola respondiendo sigue habiendo calendario. Se lee cada 3 h.",
   "CDN ranges": "Rangos de los CDN",
   "CDN resources {used} of {max}": "recursos CDN {used} de {max}",
   "Caddy (trusted proxies)": "Caddy (proxies de confianza)",
@@ -136,5 +135,6 @@
   "{n} match": "{n} partido",
   "{n} matches": "{n} partidos",
   "{percent} % of the monthly quota": "{percent} % de la cuota mensual",
-  "{used} of {quota} GB ({percent} %)": "{used} de {quota} GB ({percent} %)"
+  "{used} of {quota} GB ({percent} %)": "{used} de {quota} GB ({percent} %)",
+  "Both sources are used at once: a match counts if it appears in either. With only one responding there is still a calendar. ESPN is read once a day (it blocks servers that ask too often) and football-data.org every 8 h; each gets one retry an hour later if it fails.": "Se usan las dos fuentes a la vez: un partido cuenta si aparece en cualquiera. Con una sola respondiendo sigue habiendo calendario. ESPN se lee una vez al día (bloquea a los servidores que preguntan demasiado) y football-data.org cada 8 h; si una falla, se reintenta una vez una hora después."
 }

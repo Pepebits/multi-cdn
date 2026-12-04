@@ -173,5 +173,10 @@
   "{host} removed from the inventory (DNS unchanged)": "{host} quitado del inventario (DNS sin cambios)",
   "{host} removed from the inventory. Its DNS has not been changed.": "{host} quitado del inventario. Su DNS no se ha modificado.",
   "{isp}: blocked": "{isp}: bloqueada",
-  "{provider} credential added: {label}": "Credencial de {provider} añadida: {label}"
+  "{provider} credential added: {label}": "Credencial de {provider} añadida: {label}",
+  "Calendar: {source} is responding again (failing for {minutes} min)": "Calendario: {source} vuelve a responder (falló durante {minutes} min)",
+  "Calendar: ESPN is not responding ({result}); LaLiga Hypermotion matches are not covered (football-data.org only has LaLiga)": "Calendario: ESPN no responde ({result}); los partidos de LaLiga Hypermotion no están cubiertos (football-data.org solo tiene LaLiga)",
+  "Match calendar: ESPN is not responding, LaLiga Hypermotion matches are not covered": "Calendario de partidos: ESPN no responde, los partidos de LaLiga Hypermotion no están cubiertos",
+  "Match calendar: {source} is not responding": "Calendario de partidos: {source} no responde",
+  "Block ended on its Cloudflare IPs; it stays on Gcore during the {match} match, then returns to Cloudflare after {mins} min without blocks": "Fin del bloqueo de sus IPs de Cloudflare; sigue en Gcore durante el partido de {match} y después vuelve a Cloudflare tras {mins} min sin bloqueos"
 }

@@ -4,6 +4,42 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.8] - 2026-12-04
+
+### Security
+- **Alpine packages upgraded in the image** (`apk upgrade` at build time): busybox 1.37.0-r32
+  and OpenSSL 3.5.10 fix CVE-2026-140044, CVE-2026-107494 and CVE-2026-124709, found by the
+  image scan. 0.3.7 was tagged but its image was never published because of them; 0.3.8 ships
+  everything below.
+
+## [0.3.7] - 2026-12-04
+
+### Added
+- **Firewall at boot.** New `multicdn-firewall-boot.service` and `multicdn-firewall.sh restore`:
+  the last good rules are loaded before the network, Docker and Caddy start, with no download.
+  Before, nftables rules did not survive a reboot and 80/443 stayed open to anyone until the
+  timer ran (up to ~30 min). Install it on the server (deploy/README.md §9.3).
+
+### Fixed
+- **Match calendar: ESPN was refusing the server (HTTP 403 from Akamai since 2 Dec).** The panel
+  asked ESPN 20 times every 3 h (one day per request). Now it asks `site.web.api.espn.com` for the
+  whole month in one request per league, **once a day**: 2 requests a day (4 when the next 8
+  days cross into the next month). If it fails, one retry an hour later and nothing more until
+  the next day; the last good read (kept in the database, so a restart does not ask again)
+  still counts for 72 h. football-data.org works the same way, every 8 h instead of every 3 h
+  (3 requests a day instead of 8); saving a new key still checks it at once.
+- **ESPN down is a visible problem.** It is the only source with LaLiga Hypermotion, so when the
+  retry fails too the alert says those matches are not covered, it shows in the overview's open problems, and a second
+  alert says when it answers again. The same applies to football-data.org.
+- **"Block ended" no longer promises a return during a match.** When a match window keeps the
+  domain on Gcore, the alert says so and names the match.
+- **The "feed with old data" alert is no longer repeated after a restart.** Whether it was
+  already sent is now stored in the database (like the "feed down" alert), not in memory.
+- **A Cloudflare outage is called an outage.** When the Cloudflare API answers with an error page
+  instead of data, the alert says "the Cloudflare API is not answering (HTTP 5xx) … probably an
+  outage on their side (cloudflarestatus.com)" and that the sites keep working, instead of
+  "Expecting value: line 1 column 1" and "check the token".
+
 ## [0.3.6] - 2026-11-23
 
 ### Added

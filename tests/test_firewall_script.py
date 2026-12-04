@@ -152,3 +152,31 @@ def test_failed_first_download_without_previous_rules_says_so(env):
 def test_service_retries_on_failure():
     unit = (SCRIPT.parent / "multicdn-firewall.service").read_text()
     assert "Type=oneshot" in unit and "Restart=on-failure" in unit and "RestartSec=5min" in unit
+
+
+def test_restore_at_boot_loads_the_last_good_rules_without_downloading(env):
+    assert run(env, "apply").returncode == 0
+    rules = env["tmp"] / "state" / "rules.nft"
+    (env["src"] / "v4").unlink()  # no network yet at boot: restore must not need it
+    (env["tmp"] / "calls.log").unlink()
+    r = run(env, "restore", NFT_LIST_EXIT="1")
+    assert r.returncode == 0 and "restauradas las reglas anteriores" in r.stderr
+    assert f"nft -f {rules}" in calls(env) and "caddy" not in calls(env)
+    (env["tmp"] / "calls.log").unlink()
+    assert run(env, "restore").returncode == 0 and "nft -f" not in calls(env)  # already loaded: untouched
+
+
+def test_restore_without_saved_rules_fails_visibly(env):
+    r = run(env, "restore", NFT_LIST_EXIT="1")
+    assert r.returncode == 1 and "no hay reglas anteriores" in r.stderr
+
+
+def test_boot_unit_runs_before_the_network_and_caddy():
+    unit = (SCRIPT.parent / "multicdn-firewall-boot.service").read_text()
+    assert "ExecStart=/usr/local/sbin/multicdn-firewall.sh restore" in unit
+    before = next(line for line in unit.splitlines() if line.startswith("Before="))
+    assert {"network-pre.target", "caddy.service", "docker.service"} <= set(before.removeprefix("Before=").split())
+    assert "DefaultDependencies=no" in unit and "WantedBy=multi-user.target" in unit
+    after = next(line for line in unit.splitlines() if line.startswith("After="))
+    assert "nftables.service" in after  # its "flush ruleset" must not run after the restore
+    assert "Conflicts=shutdown.target" in unit

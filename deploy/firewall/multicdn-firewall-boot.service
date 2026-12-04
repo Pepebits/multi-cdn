@@ -1,0 +1,18 @@
+[Unit]
+Description=Multi-CDN: carga al arrancar las últimas reglas del firewall del origen (sin red)
+# Las reglas nftables no persisten tras un reinicio y el temporizador puede tardar hasta ~30 min:
+# sin esta unidad, 80/443 quedarían abiertos a cualquiera durante ese rato.
+DefaultDependencies=no
+# After nftables.service: a stock /etc/nftables.conf starts with "flush ruleset" and would wipe it.
+After=local-fs.target nftables.service
+Before=network-pre.target caddy.service docker.service shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/multicdn-firewall.sh restore
+
+[Install]
+WantedBy=multi-user.target

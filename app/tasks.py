@@ -4,6 +4,7 @@ de bloqueos y lanzar el motor de conmutación. `main.lifespan` las arranca con `
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 from collections import Counter
@@ -32,7 +33,7 @@ DNS_INTERVAL = 60
 CF_SYNC_INTERVAL = 300
 PRUNE_INTERVAL = 6 * 3600
 RENEW_INTERVAL = 24 * 3600
-CALENDAR_INTERVAL = 3 * 3600
+CALENDAR_INTERVAL = 3600  # only checks: each source is asked when its own period is due
 USAGE_INTERVAL = 3600
 BACKUP_INTERVAL = 24 * 3600
 HEARTBEAT_INTERVAL = 300
@@ -106,33 +107,83 @@ def feed_interval(state: State, now: datetime | None = None, *, quiet: bool = Fa
     return seconds
 
 
-def check_stale_feed(state: State) -> None:
+def check_stale_feed(state: State, now: datetime | None = None) -> None:
     """El feed puede responder bien con datos viejos: entonces el motor no decide (ni va ni vuelve).
-    Avisar al empezar y al terminar."""
+    Avisar al empezar y al terminar. Guardado como alerta (settings), así un reinicio no repite el aviso."""
     if state.feed is None:
         return
-    stale = state.feed.is_stale()
-    if stale and not state.feed_stale_alerted:
-        state.feed_stale_alerted = True
-        state.events.add(actor="auto", kind="alert", summary=tn(
+    if state.feed.is_stale(now):
+        alerts.problem(state, "feed_stale", tn(
             "Block feed is answering with old data (last update {time}): automatic switching is not deciding",
-            time=i18n.format_when(state.feed.last_update, i18n.notify_lang())))
-    elif not stale and state.feed_stale_alerted:
-        state.feed_stale_alerted = False
-        state.events.add(actor="auto", kind="alert", summary=tn("Block feed up to date again"))
+            time=i18n.format_when(state.feed.last_update, i18n.notify_lang())), now=now)
+    else:
+        alerts.clear(state, "feed_stale", tn("Block feed up to date again"), now=now)
+
+
+CALENDAR_READS = {"ESPN": ("calendar_read:espn", match_calendar.ESPN_EVERY),
+                  "football-data.org": ("calendar_read:football_data", match_calendar.FD_EVERY)}
+
+
+def calendar_read(state: State, source: str) -> match_calendar.SourceCache:
+    """The last read of a source survives restarts, so a restart does not ask it again."""
+    if source not in state.calendar_reads:
+        key, every = CALENDAR_READS[source]
+        raw = state.events.get_value(key)
+        try:
+            cache = match_calendar.SourceCache.from_json(every, json.loads(raw)) if raw else None
+        except Exception:  # a damaged row: start again rather than stop the calendar
+            log.warning("calendar: ignoring a damaged %s row", key)
+            cache = None
+        state.calendar_reads[source] = cache or match_calendar.SourceCache(every)
+    return state.calendar_reads[source]
+
+
+def forget_calendar_read(state: State, source: str) -> None:
+    """Next refresh asks the source again (e.g. a new football-data.org key)."""
+    state.calendar_reads.pop(source, None)
+    key, _every = CALENDAR_READS[source]
+    state.events.set_value(key, "")
+
+
+def save_calendar_reads(state: State) -> None:
+    for source, cache in state.calendar_reads.items():
+        state.events.set_value(CALENDAR_READS[source][0], json.dumps(cache.to_json()))
 
 
 async def refresh_calendar(state: State) -> None:
+    """One at a time: the hourly loop and the settings routes never ask a source twice."""
+    async with state.calendar_lock:
+        await _refresh_calendar(state)
+
+
+async def _refresh_calendar(state: State) -> None:
     was_down = state.calendar_error is not None
     try:
-        previous = state.calendar.sources if state.calendar else {}
-        state.calendar = await match_calendar.fetch_calendar(
-            state.http, football_data_token=state.secrets.get("football_data_token"))
+        espn, fd = calendar_read(state, "ESPN"), calendar_read(state, "football-data.org")
+        try:
+            # Each attempt is saved before its request (before=): if saving fails, nothing is asked.
+            state.calendar = await match_calendar.fetch_calendar(
+                state.http, football_data_token=state.secrets.get("football_data_token"), espn=espn,
+                football_data=fd, before=lambda: save_calendar_reads(state))
+        finally:
+            with suppress(Exception):
+                save_calendar_reads(state)
         state.calendar_error = None
         for source, result in state.calendar.sources.items():
-            if result != "ok" and previous.get(source, "ok") == "ok":
-                state.events.add(actor="auto", kind="alert", summary=tn("Calendar: {source} is not responding ({result}); using the other source",
-                                                                                 source=source, result=result[:120]))
+            key = f"calendar_source:{source}"
+            if result == "ok":
+                alerts.clear(state, key, lambda lasted, source=source: tn(
+                    "Calendar: {source} is responding again (failing for {minutes} min)",
+                    source=source, minutes=alerts.minutes(lasted)))
+            elif calendar_read(state, source).failures < 2:
+                continue  # alert once the retry has failed too
+            elif source == "ESPN":  # the only source with LaLiga Hypermotion
+                alerts.problem(state, key, tn(
+                    "Calendar: ESPN is not responding ({result}); LaLiga Hypermotion matches are not covered "
+                    "(football-data.org only has LaLiga)", result=result[:120]))
+            else:
+                alerts.problem(state, key, tn("Calendar: {source} is not responding ({result}); using the other source",
+                                              source=source, result=result[:120]))
     except Exception as exc:  # fuente no oficial: si cae se sigue con el feed de bloqueos
         state.calendar_error = f"{type(exc).__name__}: {exc}"
         log.warning("match calendar unavailable: %s", state.calendar_error)
@@ -217,8 +268,16 @@ def check_block_transitions(state: State, now: datetime | None = None) -> None:
                 summary = tn("Block ended on its Cloudflare IPs")
             elif is_auto:
                 mins = int(failover.return_after(state, cfg.priority).total_seconds() // 60)
-                summary = tn("Block ended on its Cloudflare IPs; automatic return to Cloudflare after {mins} min without blocks",
-                             mins=mins)
+                calendar = state.calendar
+                match = (calendar.active(now, failover.match_lead(state, cfg.priority))
+                         if calendar and not calendar.is_stale(now) and cfg.policy == "preventive" else None)
+                if match:  # the match window keeps it on Gcore: say so instead of promising a return
+                    summary = tn("Block ended on its Cloudflare IPs; it stays on Gcore during the {match} match, "
+                                 "then returns to Cloudflare after {mins} min without blocks",
+                                 match=f"{match.competition} ({match.name}, {match.kickoff:%H:%M} UTC)", mins=mins)
+                else:
+                    summary = tn("Block ended on its Cloudflare IPs; automatic return to Cloudflare after {mins} min without blocks",
+                                 mins=mins)
             else:
                 summary = tn("Block ended on its Cloudflare IPs; it can now return to Cloudflare")
             state.events.add(actor="auto", kind="alert", domain=d.name, summary=summary, code=event_codes.BLOCK_END)
@@ -264,6 +323,7 @@ async def refresh_cloudflare(state: State, alert: bool = True) -> None:
             listed = await cf.list_web_records(token, domain.zone_id)
             records = {r["name"]: r for r in listed}
             state.cf_sync_errors.pop(name, None)
+            state.cf_outage.discard(name)
             # A + AAAA (o varios A) en un hostname que conmuta: Cloudflare no deja convertir uno en
             # CNAME mientras existan los otros, así que el cambio a Gcore fallaría en pleno bloqueo.
             counts = Counter(r["name"] for r in listed)
@@ -272,6 +332,10 @@ async def refresh_cloudflare(state: State, alert: bool = True) -> None:
             state.cf_ok_at[name] = datetime.now(UTC)
         except (RuntimeError, ValueError, httpx.HTTPError) as exc:  # ValueError: a 5xx HTML page, not JSON
             state.cf_sync_errors[name] = error_reporting.scrub_origin(str(exc) or type(exc).__name__)[:200]
+            if isinstance(exc, (cf.CloudflareUnavailable, httpx.TransportError)):
+                state.cf_outage.add(name)
+            else:
+                state.cf_outage.discard(name)
             continue
         for h in domain.hostnames:
             r = records.get(h.name)
@@ -303,11 +367,19 @@ def check_cloudflare_read(state: State, now: datetime | None = None) -> None:
             label = str(cred_id)
         failing = [n for n in names if n in state.cf_sync_errors]
         key = f"cf_read:{cred_id}"
-        if failing:
+        if failing and all(n in state.cf_outage for n in failing):
+            # Their API is down (5xx page, timeout): the token is fine, nothing to fix on our side.
+            alerts.problem(state, key, tn(
+                'Cloudflare API is not answering for the credential "{label}" ({error}): {n} domain(s) affected. '
+                "Switching would fail until it recovers; the sites keep working through Cloudflare",
+                label=label, error=state.cf_sync_errors[failing[0]], n=len(failing)), after=CF_READ_AFTER,
+                fingerprint="outage", now=now)
+        elif failing:
             alerts.problem(state, key, tn(
                 'Cloudflare cannot be read with the credential "{label}" ({error}): {n} domain(s) affected. '
                 "Switching would fail; check the token in Settings",
-                label=label, error=state.cf_sync_errors[failing[0]], n=len(failing)), after=CF_READ_AFTER, now=now)
+                label=label, error=state.cf_sync_errors[failing[0]], n=len(failing)), after=CF_READ_AFTER,
+                fingerprint="token", now=now)
         else:
             alerts.clear(state, key, lambda lasted, label=label: tn(
                 'Cloudflare can be read again with the credential "{label}" (failing for {minutes} min)',

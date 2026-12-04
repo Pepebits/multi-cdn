@@ -11,7 +11,7 @@ import httpx
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 
-from .. import envfile, envparse, error_reporting, heartbeat, i18n, notify
+from .. import alerts, envfile, envparse, error_reporting, heartbeat, i18n, notify
 from ..credentials import ENV_TOKENS, PROVIDERS
 from ..engine import failover
 from ..gcore_usage import refresh_usage
@@ -25,6 +25,7 @@ from ..tasks import (
     FEED_INTERVAL_OPTIONS,
     feed_interval,
     feed_mode,
+    forget_calendar_read,
     refresh_calendar,
     refresh_cloudflare,
 )
@@ -560,8 +561,10 @@ async def football_data_guardar(request: Request, token: str = Form("")):
         return _card(url, "calendario", error=tr("Enter the key"))
     reason = _secret_save(s, "football_data_token", token)
     s.events.add(actor=_actor(request), kind="config", summary=tn("football-data.org key saved"))
+    forget_calendar_read(s, "football-data.org")  # verify the new key now
     await refresh_calendar(s)
-    result = s.calendar.sources.get("football-data.org") if s.calendar else s.calendar_error
+    # If the refresh failed, s.calendar is the previous one: its status says nothing about this key.
+    result = s.calendar_error or (s.calendar.sources.get("football-data.org") if s.calendar else None)
     if result == "ok" and s.calendar is not None:
         msg = tr("Key saved and verified · {n} matches in the calendar", n=len(s.calendar.matches))
         return _card(url, "calendario", ok=_with_env_warning(msg, reason, "FOOTBALL_DATA_TOKEN"))
@@ -575,6 +578,8 @@ async def football_data_eliminar(request: Request):
     s = _state(request)
     reason = _secret_save(s, "football_data_token", None)
     s.events.add(actor=_actor(request), kind="config", summary=tn("football-data.org key removed"))
+    forget_calendar_read(s, "football-data.org")
+    alerts.clear(s, "calendar_source:football-data.org")
     await refresh_calendar(s)
     return _card(request.url_for("ajustes_cambio"), "calendario",
                  ok=_with_env_warning(tr("football-data.org key removed"), reason, "FOOTBALL_DATA_TOKEN"))

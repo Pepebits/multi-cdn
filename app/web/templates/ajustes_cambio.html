@@ -72,7 +72,7 @@
   {{ m.card_flash(flash, 'calendario') }}
   <form method="post" action="/ajustes/cambio/football-data">{{ csrf_field() }}
     <div class="card__body stack-gap">
-      <p id="fd-help" class="card__intro">{{ _("Both sources are used at once: a match counts if it appears in either. With only one responding there is still a calendar. It is read every 3 h.") }}</p>
+      <p id="fd-help" class="card__intro">{{ _("Both sources are used at once: a match counts if it appears in either. With only one responding there is still a calendar. ESPN is read once a day (it blocks servers that ask too often) and football-data.org every 8 h; each gets one retry an hour later if it fails.") }}</p>
       <ul class="checks">
         {% for source, covers in [('ESPN', _('LaLiga and LaLiga Hypermotion · no key')), ('football-data.org', _('LaLiga · free key'))] %}
         {% set result = calendar.sources.get(source) if calendar else none %}

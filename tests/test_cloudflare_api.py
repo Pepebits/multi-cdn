@@ -97,3 +97,21 @@ def test_token_check_and_zone_list(api):
     assert asyncio.run(cf.verify_token("cf-token")) == (False, "Invalid token")
     with pytest.raises(RuntimeError, match="Invalid token"):
         asyncio.run(cf.list_zones("cf-token"))
+
+
+def test_an_html_error_page_is_reported_as_a_cloudflare_outage(api):
+    api["answer"] = lambda r: httpx.Response(502, text="<html>502 Bad Gateway</html>")
+    with pytest.raises(cf.CloudflareUnavailable, match="HTTP 502") as exc:
+        asyncio.run(cf.list_web_records("cf-token", "zone1"))
+    assert exc.value.status == 502
+    with pytest.raises(cf.CloudflareUnavailable):
+        apply(cf.plan_to_gcore("example.com", "cl-test.gcorecdn.com"))
+
+
+def test_a_5xx_or_429_with_a_json_body_is_an_outage_too(api):
+    api["answer"] = lambda r: httpx.Response(503, json={"success": False, "errors": [{"code": 10000, "message": "x"}]})
+    with pytest.raises(cf.CloudflareUnavailable, match="HTTP 503"):
+        asyncio.run(cf.list_web_records("cf-token", "zone1"))
+    api["answer"] = lambda r: httpx.Response(429, json={"success": False, "errors": []})
+    with pytest.raises(cf.CloudflareUnavailable, match="HTTP 429"):
+        asyncio.run(cf.list_zones("cf-token"))
