@@ -40,3 +40,7 @@ linkedin-post-en.md
 
 # Local agent worktrees
 .claude/
+
+# Test coverage data
+.coverage
+.coverage.*
