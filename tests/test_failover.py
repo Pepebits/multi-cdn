@@ -753,3 +753,28 @@ def test_a_switch_that_fails_halfway_alerts_with_what_changed_and_retries(st, mo
     run(st, T0 + timedelta(minutes=1))  # still blocked: tries again and completes
     assert len(switches(st)) == 1 and "www.example.com" in applied
     assert st.engine.get("example.com").error_code is None
+
+
+def test_domains_are_checked_at_the_same_time(st, monkeypatch):
+    """A slow Gcore check on one domain must not delay the switch of another."""
+    cf_id = st.inventory.domains["example.com"].cloudflare_credential
+    st.store.upsert_domain("example.net", policy="reactive", priority="low", zone_id="0" * 32)
+    st.store.set_credentials("example.net", cf_id, None)
+    st.store.set_gcore("example.net", 34, 23, (T0 + timedelta(days=80)).isoformat(), "cl-test2.gcorecdn.com",
+                       ["example.net"])
+    st.reload()
+    st.resolutions["example.net"] = Resolution("example.net", (CF_IP,), None, "cloudflare")
+    started = []
+
+    async def both_must_start(state_, name):
+        started.append(name)
+        for _ in range(50):  # sequential checks would never see the other domain start
+            if len(started) == 2:
+                return None
+            await asyncio.sleep(0.01)
+        return "the other domain's check never started"
+    monkeypatch.setattr(failover, "check_backup", both_must_start)
+    st.feed = feed(True)
+    run(st, T0)
+    assert sorted(started) == ["example.com", "example.net"]
+    assert {e.domain for e in switches(st)} == {"example.com", "example.net"}

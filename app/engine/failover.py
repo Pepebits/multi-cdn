@@ -498,17 +498,13 @@ async def evaluate(state, now: datetime | None = None, on_switched=None) -> None
         calendar = None
     mass = state.feed.blocked_ips() if feed_ok and state.feed is not None else 0
     state.engine.reload()
-    healthy = True
     views = state.views()
     if feed_ok:  # with no fresh feed "not in the feed" means nothing
         try:
             check_feed_coverage(state, views, now)
         except Exception:
             log.exception("engine: feed coverage check failed")
-    for view in views:
-        cfg = state.inventory.domains.get(view.name)
-        if cfg is None or not eligible(cfg) or not any(h.failover for h in view.hosts):
-            continue
+    async def one(view, cfg) -> bool:
         # Un fallo inesperado en un dominio no debe dejar sin motor a los demás.
         try:
             st = state.engine.get(view.name)
@@ -521,9 +517,17 @@ async def evaluate(state, now: datetime | None = None, on_switched=None) -> None
                 await _act(state, view, cfg, st, decision, now, on_switched)
             if view.name in state.inventory.domains:  # no resucitar un dominio eliminado mientras tanto
                 state.engine.save(st)
+            return True
         except Exception:
-            healthy = False
             log.exception("engine: unexpected error on %s", view.name)
+            return False
+
+    # Every domain at once: the Gcore checks before a switch (DNS, HTTPS to each edge IP) take
+    # seconds, and in a mass block the last domain must not wait for all the others.
+    todo = [(view, cfg) for view in views if (cfg := state.inventory.domains.get(view.name)) is not None
+            and eligible(cfg) and any(h.failover for h in view.hosts)]
+    results = await asyncio.gather(*(one(view, cfg) for view, cfg in todo))
+    healthy = all(results)
     if healthy:
         state.engine_ok_at = now  # el latido externo avisa si deja de avanzar
 
