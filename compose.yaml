@@ -46,3 +46,9 @@ services:
       options:
         max-size: "10m"
         max-file: "5"
+    # Other containers on the same server must not take the panel down with them: when the
+    # server runs out of memory the kernel kills others first (it uses ~150 MB; the limit
+    # stops a leak of its own from taking the server down). With rootless Docker a negative
+    # value is refused: set MULTICDN_OOM_SCORE_ADJ=0 in .env.
+    mem_limit: ${MULTICDN_MEM_LIMIT:-512m}
+    oom_score_adj: ${MULTICDN_OOM_SCORE_ADJ:--500}
