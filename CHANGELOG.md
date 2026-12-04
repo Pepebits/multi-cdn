@@ -4,6 +4,56 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-04
+
+### Changed
+- **The flap limit never holds back a switch to Gcore.** After 4 switches in 6 h the engine used
+  to pause the domain wherever it was, so a third block in 6 h could find it paused on
+  Cloudflare. Now it only postpones the return to Cloudflare: the domain stays on Gcore until
+  the 6 h window has room, with one alert that names the time, and nothing to resume by hand.
+  Domains paused for this reason by 0.3.x stay paused until you resume them.
+- **A Gcore API outage no longer cancels a switch.** If Gcore's control API fails, the HTTPS
+  probes to its edge decide; a resource that no longer exists (HTTP 404) still cancels it.
+- **Domains are evaluated at the same time**, so a slow Gcore check on one domain does not delay
+  the switch of another.
+- **`deploy/install.sh` installs the published image** (the one CI tested and scanned) instead of
+  building it on the server; `deploy/install.sh --build` keeps the local build.
+  `MULTICDN_IMAGE=pepebits/multi-cdn` in `.env` takes the image from Docker Hub.
+- **Memory limit (512 MB) and a lower OOM-kill priority** for the panel in `compose.yaml`
+  (`MULTICDN_MEM_LIMIT`, `MULTICDN_OOM_SCORE_ADJ`; set the latter to 0 with rootless Docker).
+
+### Added
+- **Cloudflare's IP ranges can no longer be missing.** The list is embedded, the last good
+  download is saved, it is refreshed daily, and an alert says if downloads fail for 3 days.
+  Before, a failed download at start left every hostname as "other" and the engine never
+  switched.
+- **Alerts that cannot be delivered are visible.** A failing channel is an open problem and
+  makes the external heartbeat fail (that ping may be the only alert that gets out). It closes
+  when a recheck every 10 min, the test button or new settings show the channel works. Switches
+  and errors get one more delivery attempt after 5 min; channels are sent at the same time.
+- **Disk space alert** at 10 % free and again at 5 % (then the heartbeat fails too): with a full
+  disk the panel cannot record anything or send alerts.
+- **Reactive domains whose Cloudflare IPs are not in the block feed** are alerted after 6 h: the
+  reactive policy could never switch them.
+- **`python -m app.cli restore-check <file>`** checks a backup read-only: integrity, its domains
+  and whether every secret decrypts with this server's master key. deploy/README.md has a
+  restore procedure.
+
+### Fixed
+- **The heartbeat saw an engine that never completed a cycle as healthy** (e.g. failing from
+  the start); it now counts from the panel's start.
+- **Origin health, origin exposure and "calendar unavailable" alerts survive a restart**: a
+  restart neither repeats them nor loses the recovery message.
+- **Background tasks keep a reference** (the DNS recheck after a switch, Gcore preparation,
+  alert delivery): an unreferenced task can be collected before it ends.
+- **Language links** keep their visible code in the accessible name.
+- Dependencies updated (FastAPI, httpx, pydantic, PyYAML, python-multipart).
+
+### CI
+- Daily dependency audit and image scan, also of the published `latest` image; the scanned
+  image must start read-only and answer `/healthz`; every action is pinned to a commit SHA;
+  ruff checks for bug patterns.
+
 ## [0.3.8] - 2026-12-04
 
 ### Security
