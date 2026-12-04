@@ -403,7 +403,8 @@ def test_change_indicator_propagating_then_done(st):
 
 
 def test_change_indicator_pending_return_and_preventive_match(st):
-    now = datetime.now(UTC)
+    # Today at noon: near midnight the expected time would fall tomorrow and gain a date.
+    now = datetime.now(UTC).replace(hour=12, minute=0, second=0, microsecond=0)
     st.resolutions = {h: Resolution(h, ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore") for h in ("example.com", "www.example.com")}
     es = st.engine.get("example.com")
     es.clear_since = now - timedelta(minutes=10)
