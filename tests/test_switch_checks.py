@@ -7,6 +7,7 @@ import ssl
 from datetime import UTC, datetime
 
 import dns.exception
+import httpx
 import dns.resolver
 import pytest
 
@@ -198,3 +199,12 @@ def test_check_backup_refuses_a_blocked_edge(ready):
                                                          "stateChanges": [{"timestamp": ts, "state": True}]}]})
     reason = check(ready)
     assert "5.188.126.61" in reason and "Movistar" in reason
+
+
+def test_gcore_api_down_does_not_veto_when_the_edge_serves(ready, monkeypatch):
+    async def down(token, rid):
+        raise httpx.ConnectError("api.gcore.com unreachable")
+    monkeypatch.setattr(gcore, "resource_status", down)
+    assert check(ready) is None  # the edge probes pass: Gcore can serve
+    ready.check["probe"] = (False, "example.com: HTTP 502 via Gcore")
+    assert check(ready) == "example.com: HTTP 502 via Gcore"  # and they still veto on their own

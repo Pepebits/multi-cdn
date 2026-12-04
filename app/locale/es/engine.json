@@ -68,7 +68,6 @@
   "cannot connect ({error})": "no conecta ({error})",
   "certbot failed:\n{output}": "certbot falló:\n{output}",
   "certbot finished but the certificate cannot be found": "certbot terminó pero no se encuentra el certificado",
-  "could not query the resource on Gcore ({error})": "no se pudo consultar el recurso en Gcore ({error})",
   "dry run mode": "modo simulación",
   "expired on {date}": "caducó el {date}",
   "expires on {date} (in {n} day)": "caduca el {date} (en {n} día)",

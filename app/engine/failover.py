@@ -320,14 +320,19 @@ async def return_to_cloudflare(state, name: str, *, force_all: bool = False,
 # ---------------------------------------------------------------- comprobaciones previas
 
 async def check_backup(state, name: str) -> str | None:
-    """None si Gcore puede servir el dominio; si no, el motivo."""
+    """None si Gcore puede servir el dominio; si no, el motivo.
+
+    Una sola IP del borde que falle veta el cambio a propósito: cualquier usuario puede recibir
+    cualquiera de ellas, y mandarlo a un borde roto es peor que seguir en Cloudflare."""
     domain = state.inventory.domains[name]
     token = state.creds.secret(domain.gcore_credential)
     if token and domain.gcore_resource_id:
         try:
             status = await gcore.resource_status(token, domain.gcore_resource_id)
         except (RuntimeError, httpx.HTTPError) as exc:
-            return tn("could not query the resource on Gcore ({error})", error=exc)
+            # Gcore's control API down says nothing about its edge: the probes below decide.
+            log.warning("engine: Gcore API unavailable for %s, deciding by the edge probes: %s", name, exc)
+            status = "active"
         if status != "active":
             return tn("the Gcore resource is not active on the whole edge yet (status «{status}»)", status=status)
     for h in (h for h in domain.hostnames if h.failover):
