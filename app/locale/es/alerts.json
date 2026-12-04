@@ -87,5 +87,14 @@
   "Almost no free disk space: the database may stop saving": "Casi no queda espacio en disco: la base de datos puede dejar de guardar",
   "Little free disk space on the server": "Queda poco espacio libre en el disco del servidor",
   "little free disk space": "poco espacio libre en disco",
-  "almost no free disk space: the database may stop saving": "casi sin espacio en disco: la base de datos puede dejar de guardar"
+  "almost no free disk space: the database may stop saving": "casi sin espacio en disco: la base de datos puede dejar de guardar",
+  "{path} does not exist": "{path} no existe",
+  "The copy is damaged: {problem}": "La copia está dañada: {problem}",
+  "Database: sound. {events} history entries, the last one {when}": "Base de datos: correcta. {events} entradas en el historial, la última {when}",
+  "Domains: {domains}": "Dominios: {domains}",
+  "No master key (MULTICDN_SECRET_KEY or data/.secret_key): its {n} secrets cannot be checked": "No hay clave maestra (MULTICDN_SECRET_KEY o data/.secret_key): no se pueden comprobar sus {n} secretos",
+  "{bad} of {n} secrets do not decrypt with this master key: {names}": "{bad} de {n} secretos no se descifran con esta clave maestra: {names}",
+  "Secrets: all {n} decrypt with this master key": "Secretos: los {n} se descifran con esta clave maestra",
+  "It can be restored.": "Se puede restaurar.",
+  "Do not restore it with this master key.": "No la restaures con esta clave maestra."
 }

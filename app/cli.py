@@ -10,6 +10,7 @@ Usage (the Spanish names of 0.1.0 still work as aliases):
   python -m app.cli rotate-origin-secret cloudflare|gcore
   python -m app.cli retire-previous-secret cloudflare|gcore
   python -m app.cli backup [<file>]
+  python -m app.cli restore-check <file>                (would this backup bring the panel back?)
   python -m app.cli status                              (where each domain is served)
   python -m app.cli switch <domain> gcore|cloudflare [--yes] [--force]
   python -m app.cli migrate-secrets [<.env> [<config/secrets.env>]]   (deploy/install.sh runs it)
@@ -72,6 +73,7 @@ COMMANDS = {
     "rotate-origin-secret": ["rotar-secreto-origen"],
     "retire-previous-secret": ["retirar-secreto-anterior"],
     "backup": ["copia-seguridad"],
+    "restore-check": ["comprobar-copia"],
     "status": ["estado"],
     "switch": ["cambiar"],
     "emergency-sheet": ["ficha-emergencia"],
@@ -102,6 +104,8 @@ def _parser() -> argparse.ArgumentParser:
     add("retire-previous-secret", "stop accepting a CDN's previous origin secret").add_argument(
         "cdn", choices=["cloudflare", "gcore"])
     add("backup", "back up the database").add_argument("destination", nargs="?")
+    add("restore-check", "check that a backup opens and its secrets decrypt with this master key (read-only)"
+        ).add_argument("file")
     add("status", "where each domain is being served")
     sw = add("switch", "switch a domain's CDN without the panel")
     sw.add_argument("domain")
@@ -145,6 +149,32 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(tn("Backup saved to {path} and checked", path=path))
         return 0
+    if args.cmd == "restore-check":
+        from pathlib import Path
+
+        from .backup import restore_check
+        _speak_notify_lang()
+        path = Path(args.file)
+        if not path.is_file():
+            print(tn("{path} does not exist", path=path), file=sys.stderr)
+            return 1
+        r = restore_check(path)
+        if r.problem:
+            print(tn("The copy is damaged: {problem}", problem=r.problem), file=sys.stderr)
+            return 1
+        print(tn("Database: sound. {events} history entries, the last one {when}", events=r.events,
+                 when=r.last_event or "-"))
+        print(tn("Domains: {domains}", domains=", ".join(r.domains) or "-"))
+        if r.key == "missing":
+            print(tn("No master key (MULTICDN_SECRET_KEY or data/.secret_key): its {n} secrets cannot be checked",
+                     n=r.secrets), file=sys.stderr)
+        elif r.undecryptable:
+            print(tn("{bad} of {n} secrets do not decrypt with this master key: {names}", bad=len(r.undecryptable),
+                     n=r.secrets, names=", ".join(r.undecryptable)), file=sys.stderr)
+        else:
+            print(tn("Secrets: all {n} decrypt with this master key", n=r.secrets))
+        print(tn("It can be restored.") if r.ok else tn("Do not restore it with this master key."))
+        return 0 if r.ok else 1
     if args.cmd == "emergency-sheet":
         from .emergency import sheet
         from .inventory_store import InventoryStore

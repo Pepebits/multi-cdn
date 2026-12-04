@@ -88,3 +88,34 @@ def test_cli_backup_checks_the_copy(client, tmp_path, capsys):
     from app import cli
     assert cli.main(["backup", str(tmp_path / "copy.db")]) == 0
     assert "comprobada" in capsys.readouterr().out
+
+
+def test_restore_check_reads_secrets_with_this_key_and_never_changes_the_copy(client, tmp_path, capsys, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    from app import cli
+    state = client.app.state.mc
+    state.creds.add("cloudflare", "CF", "cf-token-123456")
+    copy = tmp_path / "copy.db"
+    assert cli.main(["backup", str(copy)]) == 0
+    before = copy.read_bytes()
+    capsys.readouterr()
+    assert cli.main(["restore-check", str(copy)]) == 0
+    out = capsys.readouterr().out
+    assert "example.com" in out and "Se puede restaurar" in out
+    assert copy.read_bytes() == before and not (tmp_path / "copy.db-wal").exists()
+
+    monkeypatch.setenv("MULTICDN_SECRET_KEY", Fernet.generate_key().decode())  # another server's key
+    r = backup.restore_check(copy)
+    assert not r.ok and r.undecryptable and r.secrets == len(r.undecryptable)
+    assert cli.main(["comprobar-copia", str(copy)]) == 1
+    assert "No la restaures" in capsys.readouterr().out
+
+
+def test_restore_check_reports_a_damaged_or_missing_copy(client, tmp_path, capsys):
+    from app import cli
+    bad = tmp_path / "bad.db"
+    bad.write_bytes(b"not a database" * 100)
+    assert not backup.restore_check(bad).ok
+    assert cli.main(["restore-check", str(bad)]) == 1
+    assert cli.main(["restore-check", str(tmp_path / "missing.db")]) == 1

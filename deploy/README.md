@@ -526,6 +526,26 @@ hand with `docker compose exec panel python -m app.cli backup`. Copy them off th
 want to survive losing it. They are useless without the master key, so keep that key in your
 password manager too.
 
+**Restore** a backup (a lost server, a broken database):
+
+1. Check the copy first, read-only, with the master key the panel will use:
+   `docker compose run --rm -v "$PWD/copy.db:/tmp/copy.db:ro" panel python -m app.cli restore-check /tmp/copy.db`.
+   It says whether the database is sound, lists its domains and checks that every secret in it
+   decrypts with that key. A copy whose secrets do not decrypt brings back a panel without its
+   tokens: find the right key before going on.
+2. Stop the panel: `docker compose stop panel`.
+3. Keep the current database aside, then put the copy in its place, owned by the panel's user:
+   `mv data/multicdn.db data/multicdn.db.before-restore && rm -f data/multicdn.db-wal data/multicdn.db-shm`,
+   `cp copy.db data/multicdn.db && chmod 600 data/multicdn.db`.
+4. On a new server, also bring back `.env` (the master key), `config/secrets.env` and, if you
+   have it, `data/certbot` (the Gcore certificates renew from there; see
+   [Moving a panel you already run elsewhere](#moving-a-panel-you-already-run-elsewhere)).
+5. Start it with `MULTICDN_DRY_RUN=true` in `.env` if you are not sure the DNS state matches,
+   check the overview, then set it back to `false`: `docker compose up -d`.
+
+To rehearse it, run step 1 on another machine with a copy taken off the server, with
+`MULTICDN_OFFLINE=1` and `MULTICDN_DRY_RUN=true` if you start a panel on it.
+
 **When the panel is down**, switch from the terminal. It uses the same code and safeguards as
 the panel: it checks Gcore before switching, records the change in history, sends the alerts
 and pauses automation for that domain for an hour.
