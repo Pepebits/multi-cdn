@@ -7,6 +7,9 @@ on:
     branches: [main]
   # Publish image runs this same workflow before publishing (no duplicated test steps).
   workflow_call:
+  # Daily: a new advisory in a dependency or the base image shows up here, not on release day.
+  schedule:
+    - cron: "23 5 * * *"
 
 # Public repository: GitHub-hosted runners only. A pull request from a fork runs
 # whatever code it contains, so it must never reach a self-hosted machine.
@@ -21,12 +24,12 @@ permissions:
 
 jobs:
   test:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           enable-cache: true
 
@@ -42,14 +45,18 @@ jobs:
       - name: Type check
         run: uvx pyright@1.1.414 --pythonpath .venv/bin/python
 
+      - name: Lint
+        # Bug patterns only (pyproject.toml, [tool.ruff.lint]), not style.
+        run: uvx ruff@0.14.0 check app tests
+
   e2e:
     # The panel in a real browser (Playwright, Chromium) at desktop and phone size.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           enable-cache: true
 
@@ -66,9 +73,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       # Runtime dependencies only: advisories in test tools never reach the
       # deployed process. Kept as its own job so a new advisory is visibly
       # distinct from a failing test.
@@ -84,11 +90,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           load: true
@@ -97,12 +102,41 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Scan for known vulnerabilities
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: multi-cdn:scan
           severity: HIGH,CRITICAL
           # Nothing can be done about a vulnerability with no fix available,
           # so failing on one would only train people to ignore this job.
+          ignore-unfixed: true
+          exit-code: '1'
+          format: table
+
+      - name: The image starts
+        # As deployed: read-only root, no capabilities, its own user. /healthz must answer.
+        run: |
+          docker run -d --name boot --read-only --tmpfs /tmp --cap-drop ALL -p 127.0.0.1:8765:8765 \
+            -e MULTICDN_SECRET_KEY="$(python3 -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())')" \
+            -e MULTICDN_OFFLINE=1 -e MULTICDN_DRY_RUN=true multi-cdn:scan
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8765/healthz; then exit 0; fi
+            sleep 2
+          done
+          docker logs boot
+          exit 1
+
+  # Daily only: the image people run (latest) against today's advisories. A finding here
+  # means a new release is due, even if main itself is clean.
+  scan-published:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Scan ghcr.io/pepebits/multi-cdn:latest
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ghcr.io/pepebits/multi-cdn:latest
+          severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: '1'
           format: table
