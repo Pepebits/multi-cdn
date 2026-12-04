@@ -722,3 +722,34 @@ def test_preventive_domain_not_in_the_feed_is_not_alerted(st):
         st.feed = parse_feed({"lastUpdate": t.strftime("%Y-%m-%d %H:%M:%SZ"), "data": []})
         run(st, t)
     assert "not_in_feed:example.com" not in alerts.active(st)
+
+
+def test_a_switch_that_fails_halfway_alerts_with_what_changed_and_retries(st, monkeypatch):
+    applied, fail_on = [], {"www.example.com"}
+
+    class Client:
+        dry_run = False
+
+        async def apply(self, zone_id, record_id, change):
+            host = change.describe()
+            name = "www.example.com" if record_id == "www" else "example.com"
+            if name in fail_on:
+                raise RuntimeError("HTTP 500 from Cloudflare")
+            applied.append(name)
+            return host
+
+    by_name = {"example.com": "apex", "www.example.com": "www"}
+    for h in st.inventory.domains["example.com"].hostnames:
+        monkeypatch.setattr(h, "cloudflare_record_id", by_name[h.name], raising=False)
+    monkeypatch.setattr(st, "cloudflare_for", lambda domain: Client())
+    st.feed = feed(True)
+    run(st, T0)
+    errors = [e for e in st.events.list(limit=20) if e.kind == "error"]
+    assert not switches(st) and len(errors) == 1 and "HTTP 500" in errors[0].summary
+    assert [row[0] for row in errors[0].dns_diff] == ["example.com"]  # the half that did change
+    assert st.engine.get("example.com").error_code == "switch_failed"
+    fail_on.clear()
+    st.feed = feed(True, T0 + timedelta(minutes=1))
+    run(st, T0 + timedelta(minutes=1))  # still blocked: tries again and completes
+    assert len(switches(st)) == 1 and "www.example.com" in applied
+    assert st.engine.get("example.com").error_code is None
