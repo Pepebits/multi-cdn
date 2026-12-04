@@ -13,6 +13,7 @@ import ssl
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from . import alerts
 from .i18n import tn
 
 INTERVAL = 120
@@ -67,21 +68,23 @@ async def check(state, now: datetime | None = None, prober=probe) -> None:
 
     now = now or datetime.now(UTC)
     headers = {"X-Origin-Auth": origin_secret(state.secrets, "gcore")}
-    for server, (ip, hostname) in targets(state).items():
+    servers = targets(state)
+    for key in alerts.active(state, "origin:"):  # a server no longer checked: nothing to recover from
+        if key.removeprefix("origin:") not in servers:
+            alerts.clear(state, key, now=now)
+    for server, (ip, hostname) in servers.items():
         ok, detail = await prober(ip, hostname, headers)
         prev = state.origin_health.get(server)
-        cur = OriginHealth(server, hostname, ok, detail, now,
-                           fails=0 if ok else (prev.fails + 1 if prev else 1),
-                           alerted=bool(prev and prev.alerted))
-        if not ok and cur.fails >= FAILS_TO_ALERT and not cur.alerted:
-            cur.alerted = True
-            state.events.add(actor="auto", kind="alert",
-                             summary=tn("Origin {server} is not responding ({host}: {detail}); the problem is not the CDN",
-                                        server=server, host=hostname, detail=detail))
-        elif ok and cur.alerted:
-            cur.alerted = False
-            state.events.add(actor="auto", kind="alert", summary=tn("Origin {server} is responding again ({host}: {detail})", server=server, host=hostname,
-                                        detail=detail))
+        cur = OriginHealth(server, hostname, ok, detail, now, fails=0 if ok else (prev.fails + 1 if prev else 1))
+        key = f"origin:{server}"
+        # The alert is kept in the database: a restart neither repeats it nor loses the recovery.
+        if not ok and cur.fails >= FAILS_TO_ALERT:
+            alerts.problem(state, key, tn("Origin {server} is not responding ({host}: {detail}); the problem is not "
+                                          "the CDN", server=server, host=hostname, detail=detail), now=now)
+        elif ok:
+            alerts.clear(state, key, tn("Origin {server} is responding again ({host}: {detail})", server=server,
+                                        host=hostname, detail=detail), now=now)
+        cur.alerted = key in alerts.active(state, key)
         state.origin_health[server] = cur
 
 

@@ -111,6 +111,9 @@ class Inventory(BaseModel):
     def origin_ips(self) -> set[str]:
         return {ip for s in self.servers.values() for ip in s.origin_ips}
 
+    def domain_of(self, hostname: str) -> str | None:
+        return next((n for n, d in self.domains.items() if any(h.name == hostname for h in d.hostnames)), None)
+
     def ordered_domains(self) -> list[tuple[str, Domain]]:
         rank = {"critical": 0, "medium": 1, "low": 2}
         return sorted(self.domains.items(), key=lambda kv: (rank[kv[1].priority], kv[0]))

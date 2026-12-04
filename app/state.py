@@ -50,7 +50,6 @@ class State:
     cf_ranges: list[ipaddress._BaseNetwork] = field(default_factory=list)  # rangos publicados por Cloudflare
     cf_ranges_at: datetime | None = None        # last good download (None: saved or embedded list)
     cf_ranges_tried_at: datetime | None = None  # last download attempt in this process
-    exposure_alerted: set[str] = field(default_factory=set)  # hostnames con el aviso de origen expuesto enviado
     client: httpx.AsyncClient | None = None
     cf_sync_at: datetime | None = None
     cf_sync_errors: dict[str, str] = field(default_factory=dict)  # dominio -> error

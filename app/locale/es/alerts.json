@@ -96,5 +96,9 @@
   "{bad} of {n} secrets do not decrypt with this master key: {names}": "{bad} de {n} secretos no se descifran con esta clave maestra: {names}",
   "Secrets: all {n} decrypt with this master key": "Secretos: los {n} se descifran con esta clave maestra",
   "It can be restored.": "Se puede restaurar.",
-  "Do not restore it with this master key.": "No la restaures con esta clave maestra."
+  "Do not restore it with this master key.": "No la restaures con esta clave maestra.",
+  "Match calendar available again": "El calendario de partidos vuelve a estar disponible",
+  "{hostname} no longer resolves to the origin IP": "{hostname} ya no resuelve a la IP de origen",
+  "Origin {server} is not responding": "El origen {server} no responde",
+  "Match calendar unavailable: the preventive policy only uses the feed": "Calendario de partidos no disponible: la política preventiva solo usa el feed"
 }

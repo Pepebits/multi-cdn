@@ -112,8 +112,9 @@ def test_open_problems_merges_every_source(client, monkeypatch):
     alerts.problem(state, "auto_not_ready:example.net", "x", now=NOW - timedelta(hours=5))
     alerts.problem(state, "cf_read:999", "grace", after=timedelta(minutes=8), now=NOW)  # not alerted yet
     state.origin_health["vps-1"] = OriginHealth("vps-1", "example.com", False, "HTTP 502", NOW, fails=3, alerted=True)
+    alerts.problem(state, "origin:vps-1", "down", now=NOW - timedelta(minutes=4))
     state.resolutions["www.example.com"] = Resolution("www.example.com", ("192.0.2.1",), None, "origin")
-    state.exposure_alerted.add("www.example.com")
+    alerts.problem(state, "exposed:www.example.com", "exposed", now=NOW)
     state.events.set_value("firewall_problem", "no list has been applied yet")
 
     items = open_problems(state, NOW)
@@ -188,3 +189,34 @@ def test_system_page_never_shows_the_key(client, monkeypatch):
     assert "https://o4242.ingest.example.com" in page and "production" in page
     assert "f0e1d2c3b4a5968778695a4b3c2d1e0f" not in page and "1234567" not in page
     assert "se eliminan antes de salir del servidor" in page
+
+
+def test_exposure_alert_is_kept_across_restarts_and_announces_the_fix(client):
+    from app import tasks
+    state = client.app.state.mc
+    state.resolutions = {"www.example.com": Resolution("www.example.com", ("192.0.2.1",), None, "origin")}
+    tasks.check_exposure(state, NOW)
+    tasks.check_exposure(state, NOW)  # same cycle again, or after a restart: one alert
+    exposed = [e for e in state.events.list(limit=20) if "resuelve a la IP de origen" in e.summary]
+    assert len(exposed) == 1 and exposed[0].domain == "example.com"
+    state.resolutions = {"www.example.com": Resolution("www.example.com", ("104.16.0.1",), None, "cloudflare")}
+    tasks.check_exposure(state, NOW)
+    assert "ya no resuelve" in state.events.list(limit=1)[0].summary
+    assert not alerts.active(state, "exposed:")
+
+
+def test_calendar_down_alerts_once_across_restarts(client, monkeypatch):
+    import asyncio
+
+    from app import tasks
+    from app.signals import calendar as match_calendar
+    state = client.app.state.mc
+
+    async def down(*a, **kw):
+        raise RuntimeError("no source answered")
+    monkeypatch.setattr(match_calendar, "fetch_calendar", down)
+    asyncio.run(tasks.refresh_calendar(state))
+    state.calendar_error = None  # restart
+    asyncio.run(tasks.refresh_calendar(state))
+    assert len([e for e in state.events.list(limit=20) if "Calendario de partidos no disponible" in e.summary]) == 1
+    assert any(p.key == "calendar" for p in open_problems(state, NOW))

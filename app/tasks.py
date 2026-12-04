@@ -168,7 +168,6 @@ async def refresh_calendar(state: State) -> None:
 
 
 async def _refresh_calendar(state: State) -> None:
-    was_down = state.calendar_error is not None
     try:
         espn, fd = calendar_read(state, "ESPN"), calendar_read(state, "football-data.org")
         try:
@@ -180,6 +179,7 @@ async def _refresh_calendar(state: State) -> None:
             with suppress(Exception):
                 save_calendar_reads(state)
         state.calendar_error = None
+        alerts.clear(state, "calendar", tn("Match calendar available again"))
         for source, result in state.calendar.sources.items():
             key = f"calendar_source:{source}"
             if result == "ok":
@@ -198,10 +198,8 @@ async def _refresh_calendar(state: State) -> None:
     except Exception as exc:  # fuente no oficial: si cae se sigue con el feed de bloqueos
         state.calendar_error = f"{type(exc).__name__}: {exc}"
         log.warning("match calendar unavailable: %s", state.calendar_error)
-        if not was_down:
-            state.events.add(actor="auto", kind="alert",
-                             summary=tn("Match calendar unavailable ({error}): the preventive policy only uses the feed",
-                                        error=type(exc).__name__))
+        alerts.problem(state, "calendar", tn("Match calendar unavailable ({error}): the preventive policy only uses "
+                                             "the feed", error=type(exc).__name__))
 
 
 async def run_engine(state: State) -> None:
@@ -354,18 +352,26 @@ async def refresh_dns(state: State) -> None:
     check_block_transitions(state)
     check_propagation(state)
     await run_engine(state)
+    check_exposure(state)
+
+
+def check_exposure(state: State, now: datetime | None = None) -> None:
+    """One alert while a hostname resolves to the origin IP (kept across restarts), and one
+    when it no longer does."""
+    now = now or datetime.now(UTC)
+    for key in alerts.active(state, "exposed:"):
+        hostname = key.removeprefix("exposed:")
+        res = state.resolutions.get(hostname)
+        if res is None:  # no longer in the inventory: nothing to recover from
+            alerts.clear(state, key, now=now)
+        elif res.provider != "origin" and res.provider != "unresolved":
+            alerts.clear(state, key, tn("{hostname} no longer resolves to the origin IP", hostname=hostname),
+                         domain=state.inventory.domain_of(hostname), now=now)
     for res in state.resolutions.values():
-        exposed = res.provider == "origin"
-        if exposed and res.hostname not in state.exposure_alerted:
-            state.exposure_alerted.add(res.hostname)
-            domain = next((n for n, d in state.inventory.domains.items() if any(h.name == res.hostname for h in d.hostnames)), None)
-            state.events.add(
-                actor="auto", kind="alert", domain=domain,
-                summary=tn("{hostname} resolves to the origin IP (Cloudflare proxy disabled)", hostname=res.hostname),
-                signals=[tn("Public DNS: A record without proxy")],
-            )
-        elif not exposed:
-            state.exposure_alerted.discard(res.hostname)
+        if res.provider == "origin":
+            alerts.problem(state, f"exposed:{res.hostname}", tn(
+                "{hostname} resolves to the origin IP (Cloudflare proxy disabled)", hostname=res.hostname),
+                domain=state.inventory.domain_of(res.hostname), now=now)
 
 
 async def refresh_cloudflare(state: State, alert: bool = True) -> None:

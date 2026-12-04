@@ -90,7 +90,6 @@
   "Password changed; {n} sessions closed": "Contraseña cambiada; {n} sesiones cerradas",
   "Paste the full ping URL (https://hc-ping.com/…)": "Pega la URL de ping completa (https://hc-ping.com/…)",
   "Priority {priority}, policy {policy}": "Prioridad {priority}, política {policy}",
-  "Public DNS: A record without proxy": "DNS público: registro A sin proxy",
   "Quota saved: {gb} GB per month": "Cuota guardada: {gb} GB al mes",
   "Quota: {error}": "Cuota: {error}",
   "Recovery codes regenerated": "Códigos de recuperación regenerados",

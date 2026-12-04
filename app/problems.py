@@ -1,8 +1,8 @@
 """What is broken right now, for the "Open problems" strip on the overview.
 
 One list built from every place the panel keeps a problem: the alerts with recovery
-(``alert:<key>`` in the settings table, see alerts.py), the origin firewall, the stale feed,
-origin health, origin exposure, the panel's own loops (heartbeat.liveness) and the external
+(``alert:<key>`` in the settings table, see alerts.py: feed, calendar, origin health and exposure,
+delivery, disk…), the origin firewall, the panel's own loops (heartbeat.liveness) and the external
 heartbeat. Each item says how bad it is, since when (if known) and where to fix it.
 """
 
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from . import alerts, heartbeat
 from .i18n import tr, trn
@@ -81,6 +81,21 @@ def _alert_items(state, now: datetime) -> list[Problem]:
             out.append(Problem(key, "warn", tr("{domain}: its Cloudflare IPs are not in the block feed, the reactive "
                                                "policy would never switch it", domain=name),
                                since, _domain_href(name, "#config"), name))
+        elif key.startswith("origin:"):
+            server = key.removeprefix("origin:")
+            health = state.origin_health.get(server)
+            detail = health.detail if health and not health.ok else None
+            text = (tr("Origin {server} is not responding ({detail})", server=server, detail=detail) if detail
+                    else tr("Origin {server} is not responding", server=server))
+            out.append(Problem(key, "error", text, since, "/ajustes/servidores", _settings("Servers")))
+        elif key.startswith("exposed:"):
+            hostname = key.removeprefix("exposed:")
+            domain = state.inventory.domain_of(hostname)
+            out.append(Problem(key, "error", tr("{hostname} resolves to the origin IP: the server is exposed",
+                                                hostname=hostname), since, _domain_href(domain), domain))
+        elif key == "calendar":
+            out.append(Problem(key, "warn", tr("Match calendar unavailable: the preventive policy only uses the feed"),
+                               since, "/ajustes/cambio#calendario", _settings("Automatic switching")))
         elif key.startswith("flapping:"):
             name = key.removeprefix("flapping:")
             out.append(Problem(key, "warn", tr("{domain}: too many switches in 6 h, it stays on Gcore for now",
@@ -136,24 +151,6 @@ def open_problems(state, now: datetime | None = None) -> list[Problem]:
 
     if (fw := _firewall_item(state, now)) is not None:
         items.append(fw)
-
-    from .origin_health import FAILS_TO_ALERT, INTERVAL
-    for health in state.origin_health.values():
-        if not health.ok and health.fails >= FAILS_TO_ALERT:
-            items.append(Problem(f"origin:{health.server}", "error",
-                                 tr("Origin {server} is not responding ({detail})", server=health.server,
-                                    detail=health.detail),
-                                 health.checked_at - timedelta(seconds=INTERVAL * (health.fails - 1)),
-                                 "/ajustes/servidores", _settings("Servers")))
-
-    for hostname in sorted(state.exposure_alerted):
-        res = state.resolutions.get(hostname)
-        if res is None or res.provider != "origin":
-            continue
-        domain = next((n for n, d in state.inventory.domains.items() if any(h.name == hostname for h in d.hostnames)), None)
-        items.append(Problem(f"exposed:{hostname}", "error",
-                             tr("{hostname} resolves to the origin IP: the server is exposed", hostname=hostname),
-                             None, _domain_href(domain), domain))
 
     grace = os.environ.get("MULTICDN_OFFLINE") == "1" or now - state.started_at < heartbeat.STARTUP_GRACE
     if not grace:
