@@ -76,7 +76,6 @@
   "{domain}: too many switches in 6 h, it stays on Gcore for now": "{domain}: demasiados cambios en 6 h, de momento se queda en Gcore",
   "Cloudflare's IP ranges have not been downloaded for days: the panel keeps using the last known list": "Hace días que no se pueden descargar los rangos de IP de Cloudflare: el panel sigue usando la última lista conocida",
   "Cloudflare's IP ranges have not been downloaded for days: using the last known list": "Hace días que no se pueden descargar los rangos de IP de Cloudflare: se usa la última lista conocida",
-  "Alerts are not being delivered by {channel} ({error})": "Los avisos no llegan por {channel} ({error})",
   "Alerts are not being delivered by {channel}": "Los avisos no llegan por {channel}",
   "alerts are not being delivered by Telegram": "los avisos no llegan por Telegram",
   "alerts are not being delivered by email": "los avisos no llegan por email",
@@ -100,5 +99,7 @@
   "Match calendar available again": "El calendario de partidos vuelve a estar disponible",
   "{hostname} no longer resolves to the origin IP": "{hostname} ya no resuelve a la IP de origen",
   "Origin {server} is not responding": "El origen {server} no responde",
-  "Match calendar unavailable: the preventive policy only uses the feed": "Calendario de partidos no disponible: la política preventiva solo usa el feed"
+  "Match calendar unavailable: the preventive policy only uses the feed": "Calendario de partidos no disponible: la política preventiva solo usa el feed",
+  "Alerts can be delivered by {channel} again": "Los avisos vuelven a llegar por {channel}",
+  "The master key is not valid (MULTICDN_SECRET_KEY or data/.secret_key): its {n} secrets cannot be checked": "La clave maestra no es válida (MULTICDN_SECRET_KEY o data/.secret_key): no se pueden comprobar sus {n} secretos"
 }

@@ -496,6 +496,7 @@ async def automatico_reanudar(request: Request, name: str):
     s = _state(request)
     _require_domain(s, name)
     s.engine.resume(name)
+    alerts.clear(s, f"flapping:{name}")  # resuming forgets the recent switches: the return is not held back
     s.events.add(actor=_actor(request), kind="config", domain=name, summary=tn("Automatic switching resumed"))
     spawn(run_engine(s))
     return _back(request.url_for("dominio", name=name), ok=tr("Automatic switching resumed"))

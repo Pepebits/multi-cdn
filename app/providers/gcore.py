@@ -22,12 +22,20 @@ def _client(token: str) -> httpx.AsyncClient:
     return httpx.AsyncClient(base_url=API, timeout=30, headers={"Authorization": f"APIKey {token}"})
 
 
+class GcoreError(RuntimeError):
+    """Gcore answered with an HTTP error; status says which."""
+
+    def __init__(self, message: str, status: int):
+        super().__init__(message)
+        self.status = status
+
+
 def _check(r: httpx.Response, what: str) -> Any:
-    """The JSON body (None when empty), or RuntimeError with Gcore's answer."""
+    """The JSON body (None when empty), or GcoreError with Gcore's answer."""
     if r.status_code >= 400:
         detail = r.text[:300].replace("\n", " ")
-        raise RuntimeError(tn("Gcore rejected {what} (HTTP {status}): {detail}", what=tn(what), status=r.status_code,
-                              detail=detail))
+        raise GcoreError(tn("Gcore rejected {what} (HTTP {status}): {detail}", what=tn(what), status=r.status_code,
+                              detail=detail), r.status_code)
     return r.json() if r.content else None
 
 

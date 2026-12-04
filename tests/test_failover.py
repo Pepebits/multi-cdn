@@ -778,3 +778,25 @@ def test_domains_are_checked_at_the_same_time(st, monkeypatch):
     run(st, T0)
     assert sorted(started) == ["example.com", "example.net"]
     assert {e.domain for e in switches(st)} == {"example.com", "example.net"}
+
+
+def test_flap_alert_names_when_the_return_fits_and_clears_after_a_manual_return(st):
+    from app import alerts
+    t = _flap(st, T0)  # switches at T0, +16, +32, +48 min
+    st.feed = feed(True, t)
+    run(st, t)  # the 5th: T0 + 64 min
+    now = t + timedelta(minutes=16)
+    st.feed = feed(False, now)
+    es = st.engine.get("example.com")
+    es.clear_since = now - timedelta(hours=1)
+    st.engine.save(es)
+    run(st, now)
+    postponed = next(e for e in st.events.list(limit=10) if "aplazada" in e.summary)
+    assert "02:16" in postponed.summary  # two must leave the window: T0 + 16 min + 6 h
+    # back on Cloudflare by hand: nothing is postponed any more
+    es = st.engine.get("example.com")
+    es.sim_backup = False
+    st.engine.save(es)
+    run(st, now + timedelta(minutes=1))
+    assert "flapping:example.com" not in alerts.active(st)
+

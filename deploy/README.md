@@ -528,8 +528,9 @@ password manager too.
 
 **Restore** a backup (a lost server, a broken database):
 
-1. Check the copy first, read-only, with the master key the panel will use:
-   `docker compose run --rm -v "$PWD/copy.db:/tmp/copy.db:ro" panel python -m app.cli restore-check /tmp/copy.db`.
+1. On a new server, first bring back `.env` (it holds the master key) and `config/secrets.env`.
+   Then check the copy, read-only, with the master key the panel will use:
+   `docker compose run --rm -v "$PWD/copy.db:/mnt/copy.db:ro" panel python -m app.cli restore-check /mnt/copy.db`.
    It says whether the database is sound, lists its domains and checks that every secret in it
    decrypts with that key. A copy whose secrets do not decrypt brings back a panel without its
    tokens: find the right key before going on.
@@ -537,8 +538,7 @@ password manager too.
 3. Keep the current database aside, then put the copy in its place, owned by the panel's user:
    `mv data/multicdn.db data/multicdn.db.before-restore && rm -f data/multicdn.db-wal data/multicdn.db-shm`,
    `cp copy.db data/multicdn.db && chmod 600 data/multicdn.db`.
-4. On a new server, also bring back `.env` (the master key), `config/secrets.env` and, if you
-   have it, `data/certbot` (the Gcore certificates renew from there; see
+4. On a new server, also bring back `data/certbot` if you have it (the Gcore certificates renew from there; see
    [Moving a panel you already run elsewhere](#moving-a-panel-you-already-run-elsewhere)).
 5. Start it with `MULTICDN_DRY_RUN=true` in `.env` if you are not sure the DNS state matches,
    check the overview, then set it back to `false`: `docker compose up -d`.

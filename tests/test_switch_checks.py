@@ -208,3 +208,17 @@ def test_gcore_api_down_does_not_veto_when_the_edge_serves(ready, monkeypatch):
     assert check(ready) is None  # the edge probes pass: Gcore can serve
     ready.check["probe"] = (False, "example.com: HTTP 502 via Gcore")
     assert check(ready) == "example.com: HTTP 502 via Gcore"  # and they still veto on their own
+
+
+@pytest.mark.parametrize("exc, vetoed", [
+    (gcore.GcoreError("gone", 404), True),
+    (gcore.GcoreError("busy", 503), False),
+    (ValueError("not json"), False),
+    (AttributeError("list has no get"), False),
+])
+def test_gcore_resource_gone_vetoes_but_a_failing_api_does_not(ready, monkeypatch, exc, vetoed):
+    async def status(token, rid):
+        raise exc
+    monkeypatch.setattr(gcore, "resource_status", status)
+    reason = check(ready)
+    assert ("ya no existe en Gcore" in reason) if vetoed else reason is None

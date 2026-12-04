@@ -41,6 +41,12 @@ def backup(dest: Path | None = None, keep: int = KEEP) -> Path:
     return dest
 
 
+def _ro_uri(path: Path) -> str:
+    """Read-only and immutable: nothing is written, not even -wal/-shm next to a raw copy. The path
+    is escaped, so a # or ? in it cannot turn the query into a fragment (and open it read-write)."""
+    return Path(path).resolve().as_uri() + "?mode=ro&immutable=1"
+
+
 REQUIRED_TABLES = ("events", "settings", "secrets", "servers", "domains", "hostnames", "users")
 
 
@@ -48,7 +54,7 @@ def verify(path: Path) -> str | None:
     """None if the copy can be restored: SQLite's integrity check passes and the panel's tables are
     there. Otherwise, what is wrong. Opens it read-only: checking never changes the copy."""
     try:
-        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as conn:
+        with closing(sqlite3.connect(_ro_uri(path), uri=True)) as conn:
             result = conn.execute("PRAGMA integrity_check").fetchone()[0]
             if result != "ok":
                 return f"integrity_check: {result}"
@@ -76,7 +82,7 @@ def prune(folder: Path, keep: int = KEEP) -> None:
 @dataclass
 class RestoreCheck:
     problem: str | None = None       # the copy itself is broken (verify)
-    key: str = "env"                 # where the master key came from: env | file | missing
+    key: str = "env"                 # where the master key came from: env | file | missing | invalid
     secrets: int = 0
     undecryptable: list[str] = field(default_factory=list)
     domains: list[str] = field(default_factory=list)
@@ -85,7 +91,7 @@ class RestoreCheck:
 
     @property
     def ok(self) -> bool:
-        return self.problem is None and self.key != "missing" and not self.undecryptable
+        return self.problem is None and self.key in ("env", "file") and not self.undecryptable
 
 
 def _master_key() -> tuple[bytes | None, str]:
@@ -108,8 +114,8 @@ def restore_check(path: Path) -> RestoreCheck:
     try:
         fernet = Fernet(key) if key else None
     except ValueError:
-        fernet, out.key = None, "missing"
-    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as conn:
+        fernet, out.key = None, "invalid"
+    with closing(sqlite3.connect(_ro_uri(path), uri=True)) as conn:
         for name, ciphertext in conn.execute("SELECT name, ciphertext FROM secrets ORDER BY name"):
             out.secrets += 1
             try:

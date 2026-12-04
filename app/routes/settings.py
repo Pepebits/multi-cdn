@@ -317,6 +317,7 @@ async def canal_guardar(request: Request, canal: str):
     url = request.url_for("ajustes_notificaciones")
     if not saved:
         return _card(url, f"canal-{canal}", error=tr("You have not entered any new value"))
+    alerts.clear(s, f"notify:{canal}")  # new settings: the next delivery says whether it works
     s.events.add(actor=_actor(request), kind="config",
                  summary=tn("Notifications: {fields} updated", fields=", ".join(tn(x) for x in saved)))
     msg = tr("Saved: {fields}", fields=", ".join(tr(x) for x in saved))
@@ -407,6 +408,7 @@ async def notificacion_guardar(request: Request, name: str, value: str = Form(""
     if not value.strip() or envparse.bad_chars(value.strip()):
         return _card(url, _field_card(name), error=tr("Enter a value"))
     reason = _secret_save(s, name, value)
+    alerts.clear(s, "notify:" + next(c for c, names in CHANNELS.items() if name in names))
     s.events.add(actor=_actor(request), kind="config", summary=tn("Notifications: {fields} updated", fields=tn(CREDENTIALS[name][0])))
     return _card(url, _field_card(name), ok=_with_env_warning(tr("{field} saved", field=tr(CREDENTIALS[name][0])),
                                                               reason, CREDENTIALS[name][1]))
@@ -437,6 +439,9 @@ async def notificacion_probar(request: Request, canal: str):
             raise HTTPException(404)
     except httpx.HTTPError as exc:
         ok, msg = False, tr("Network error: {error}", error=type(exc).__name__)
+    if ok:
+        alerts.clear(s, f"notify:{canal}", tn("Alerts can be delivered by {channel} again", channel=canal.capitalize()),
+                     kind="verify")
     return _card(request.url_for("ajustes_notificaciones"), f"canal-{canal}", **({"ok": msg} if ok else {"error": msg}))
 
 

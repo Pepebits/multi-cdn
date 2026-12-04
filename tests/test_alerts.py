@@ -49,3 +49,15 @@ def test_scrub_origin_is_narrow():
         assert scrub_origin(None) is None
     finally:
         set_origin_ips(lambda: ())
+
+
+def test_an_unchanged_problem_is_not_written_again(client, monkeypatch):
+    state = client.app.state.mc
+    alerts.problem(state, "x", "down")
+    writes = []
+    monkeypatch.setattr(alerts, "_save", lambda *a: writes.append(a))
+    for _ in range(5):
+        alerts.problem(state, "x", "down")
+    assert writes == []
+    alerts.problem(state, "x", "down", fingerprint="other")
+    assert len(writes) == 1

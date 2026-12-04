@@ -329,8 +329,13 @@ async def check_backup(state, name: str) -> str | None:
     if token and domain.gcore_resource_id:
         try:
             status = await gcore.resource_status(token, domain.gcore_resource_id)
-        except (RuntimeError, httpx.HTTPError) as exc:
-            # Gcore's control API down says nothing about its edge: the probes below decide.
+        except gcore.GcoreError as exc:
+            if exc.status == 404:
+                return tn("the resource no longer exists on Gcore (prepare the domain again)")
+            log.warning("engine: Gcore API unavailable for %s, deciding by the edge probes: %s", name, exc)
+            status = "active"
+        except (RuntimeError, ValueError, AttributeError, httpx.HTTPError) as exc:
+            # Gcore's control API down or answering nonsense says nothing about its edge: the probes decide.
             log.warning("engine: Gcore API unavailable for %s, deciding by the edge probes: %s", name, exc)
             status = "active"
         if status != "active":
@@ -423,7 +428,9 @@ def check_feed_coverage(state, views, now: datetime) -> None:
     for view in views:
         cfg = state.inventory.domains.get(view.name)
         key = f"not_in_feed:{view.name}"
-        if cfg is None or cfg.policy != "reactive" or view.monitored_ips:
+        if cfg is None or cfg.policy != "reactive":
+            alerts.clear(state, key, now=now)  # another policy: it does not depend on the feed
+        elif view.monitored_ips:
             alerts.clear(state, key, tn("Its Cloudflare IPs are in the block feed again"), domain=view.name,
                          kind="config", now=now)
         elif view.cf_ips and any(h.failover for h in cfg.hostnames):
@@ -435,6 +442,12 @@ def check_feed_coverage(state, views, now: datetime) -> None:
 def _fmt(t: datetime, now: datetime | None = None, lang: str | None = None) -> str:
     """Hour in UTC, with the day only when it is not today (the panel's one date format)."""
     return format_when(t, lang, now=now, compact=True)
+
+
+def _on_backup(view, st, dry_run: bool) -> bool:
+    if dry_run and st.sim_backup is not None:
+        return st.sim_backup
+    return any(h.provider == "gcore" for h in view.hosts if h.failover)
 
 
 @dataclass
@@ -483,6 +496,7 @@ async def evaluate(state, now: datetime | None = None, on_switched=None) -> None
     now = now or datetime.now(UTC)
     if not auto_enabled(state):
         state.engine_ok_at = now  # nothing to do is a completed cycle: turning it on is not "stopped"
+        alerts.forget(state, "flapping:")  # switched off: no return is postponed any more
         return
     try:
         check_readiness(state, now)
@@ -513,6 +527,9 @@ async def evaluate(state, now: datetime | None = None, on_switched=None) -> None
                               wait=return_after(state, cfg.priority))
             if decision.action == "none" and st.error_code:
                 st.last_error = st.error_code = None  # ya no hace falta cambiar: el próximo fallo vuelve a avisar
+            if decision.action == "none" and not _on_backup(view, st, state.dry_run):
+                # Back on Cloudflare (by hand, say) or never left: no return is waiting.
+                alerts.clear(state, f"flapping:{view.name}", now=now)
             if decision.action != "none" and not st.held(now):
                 await _act(state, view, cfg, st, decision, now, on_switched)
             if view.name in state.inventory.domains:  # no resucitar un dominio eliminado mientras tanto
@@ -526,6 +543,8 @@ async def evaluate(state, now: datetime | None = None, on_switched=None) -> None
     # seconds, and in a mass block the last domain must not wait for all the others.
     todo = [(view, cfg) for view in views if (cfg := state.inventory.domains.get(view.name)) is not None
             and eligible(cfg) and any(h.failover for h in view.hosts)]
+    for name in set(state.inventory.domains) - {view.name for view, _ in todo}:
+        alerts.clear(state, f"flapping:{name}", now=now)  # manual policy now: nothing is postponed
     results = await asyncio.gather(*(one(view, cfg) for view, cfg in todo))
     healthy = all(results)
     if healthy:
@@ -541,9 +560,11 @@ async def _act(state, view, cfg, st: DomainState, decision: Decision, now: datet
     if decision.action == "return" and len(st.switches) >= FLAP_MAX:
         # Too many switches: it stays on Gcore until the window has room again. Going to Gcore is
         # never held back by this limit: a third block in 6 h must not find the domain on Cloudflare.
+        # The return fits once all but FLAP_MAX - 1 of the recent switches have left the window.
+        room_at = sorted(st.switches)[len(st.switches) - FLAP_MAX] + FLAP_WINDOW
         alerts.problem(state, flap_key, tn("Return to Cloudflare postponed: {count} switches in 6 h. It stays on "
                                            "Gcore until {time}", count=len(st.switches),
-                                           time=_fmt(min(st.switches) + FLAP_WINDOW, now, notify_lang())),
+                                           time=_fmt(room_at, now, notify_lang())),
                        domain=name, now=now)
         return
     if decision.action == "return":

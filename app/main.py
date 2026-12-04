@@ -65,6 +65,8 @@ from .tasks import (
     prune_events,
     refresh_calendar,
     refresh_cloudflare,
+    CHANNEL_RECHECK_INTERVAL,
+    recheck_channels,
     refresh_dns,
     refresh_feed,
     restore_block_state,
@@ -121,6 +123,7 @@ async def lifespan(app: FastAPI):
             asyncio.create_task(_delayed_loop(180, lambda: gcore_ready_interval(state), check_gcore_readiness, state)),
             asyncio.create_task(_delayed_loop(240, summary.CHECK_INTERVAL, summary.weekly_summary, state)),
             asyncio.create_task(_delayed_loop(30, disk.INTERVAL, disk.check, state)),
+            asyncio.create_task(_delayed_loop(90, CHANNEL_RECHECK_INTERVAL, recheck_channels, state)),
         ]
     watchdog.report_previous_exit(state)
     if watchdog.enabled():

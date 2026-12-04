@@ -16,7 +16,8 @@ on:
 concurrency:
   # github.workflow is the caller's name when Publish image calls this workflow, so a
   # release run never cancels (or is cancelled by) a push run on the same ref.
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # The daily schedule has its own group: it must not cancel a push run, nor be cancelled by one.
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'schedule' && 'schedule' || 'run' }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:

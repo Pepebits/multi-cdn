@@ -54,3 +54,21 @@ def test_heartbeat_fails_only_when_critical(client, monkeypatch):
     assert disk.LOW_TEXT in notes and disk.CRITICAL_TEXT not in failures
     monkeypatch.setattr(disk, "level", lambda usage=None: "critical")
     assert disk.CRITICAL_TEXT in heartbeat.checks(state, NOW)[0]
+
+
+def test_no_repeat_around_the_thresholds_and_no_recovery_when_unreadable(client):
+    state = client.app.state.mc
+    for pct in (9, 11, 9, 11, 9):  # around 10 %: one alert, no recovery below 12 %
+        check(state, pct)
+    assert kinds(state) == ["alert"]
+    check(state, 4)
+    for pct in (6, 4, 6):  # critical once; better again is not a new alert
+        check(state, pct)
+    assert kinds(state) == ["alert", "alert"]
+
+    def broken(path):
+        raise OSError("no such device")
+    asyncio.run(disk.check(state, NOW, usage=broken))
+    assert "disk" in alerts.active(state) and kinds(state) == ["alert", "alert"]
+    check(state, 13)
+    assert kinds(state)[0] == "config"

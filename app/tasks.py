@@ -461,6 +461,29 @@ def apply_cf_live(state: State) -> None:
             state.resolutions[name] = replace(res, provider="gcore", cname=(live["target"] or "") + ".")
 
 
+CHANNEL_RECHECK_INTERVAL = 600
+
+
+async def recheck_channels(state: State) -> None:
+    """While a channel's last delivery failed, try it every 10 min: with no new alert to send,
+    its open problem (and the heartbeat failure) would otherwise last until the next one."""
+    from . import notify
+    from .notifier import failing_channels
+    for channel in failing_channels(state):
+        try:
+            if channel == "telegram":
+                ok, _ = await notify.verify_telegram(state.secrets.get("telegram_token") or "",
+                                                     state.secrets.get("telegram_chat_id"))
+            else:
+                ok, _ = await notify.verify_smtp(state.secrets.get("smtp_url") or "")
+        except Exception as exc:
+            log.info("%s still failing: %s", channel, type(exc).__name__)
+            continue
+        if ok:
+            alerts.clear(state, f"notify:{channel}", tn("Alerts can be delivered by {channel} again",
+                                                         channel=channel.capitalize()), kind="verify")
+
+
 async def check_firewall(state: State) -> None:
     from . import firewall_status
     firewall_status.check(state)

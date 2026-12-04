@@ -125,35 +125,38 @@ class Notifier:
     async def send(self, event: dict) -> dict[str, str]:
         subject, body = format_text(event)
         delays = self.retry_delays + ((self.late_retry,) if event["kind"] in ("switch", "error") else ())
-        results = {}
+        attempts = {}
         if self.secrets.get("telegram_token") and self.secrets.get("telegram_chat_id"):
-            results["telegram"] = await self._retry(lambda: self._telegram(body), delays)
+            attempts["telegram"] = self._retry(lambda: self._telegram(body), delays)
         if self.secrets.get("smtp_url") and self.secrets.get("alert_email_to"):
-            results["email"] = await self._retry(lambda: asyncio.to_thread(self._email, subject, body), delays)
+            attempts["email"] = self._retry(lambda: asyncio.to_thread(self._email, subject, body), delays)
+        # At once: one channel's retries (up to ~6 min for a switch) must not delay the other.
+        results = dict(zip(attempts, await asyncio.gather(*attempts.values()), strict=True))
         for channel, outcome in results.items():
-            self._track(channel, outcome)
+            lost = tn("Alert not delivered by {channel} ({error}): {summary}", channel=channel.capitalize(),
+                      error=outcome, summary=event["summary"][:200])
+            opened = self._track(channel, outcome, lost)
             if outcome != "ok":
                 log.error("%s notification not sent: %s", channel, outcome)
-                if self.events is not None:  # kind "verify" is never notified: no loop
-                    self.events.add(actor="auto", kind="verify", domain=event.get("domain"), summary=tn(
-                        "Alert not delivered by {channel} ({error}): {summary}", channel=channel.capitalize(),
-                        error=outcome, summary=event["summary"][:200]))
+                if self.events is not None and not opened:  # kind "verify" is never notified: no loop
+                    self.events.add(actor="auto", kind="verify", domain=event.get("domain"), summary=lost)
         return results
 
-    def _track(self, channel: str, outcome: str) -> None:
-        """An open problem while a channel fails, so it shows in the panel and the heartbeat."""
+    def _track(self, channel: str, outcome: str, lost: str = "") -> bool:
+        """An open problem while a channel fails, so it shows in the panel and the heartbeat.
+        True if that wrote the history entry for this failure (the first one of an outage)."""
         if not self.track:
-            return
+            return False
         holder = SimpleNamespace(events=self.events)
         try:
             if outcome == "ok":
                 alerts.clear(holder, f"notify:{channel}")
-            else:  # "verify": recorded, never notified (the channel is what fails)
-                alerts.problem(holder, f"notify:{channel}", tn("Alerts are not being delivered by {channel} ({error})",
-                                                                channel=channel.capitalize(), error=outcome),
-                               kind="verify", fingerprint=outcome)
+                return False
+            # "verify": recorded, never notified (the channel is what fails)
+            return alerts.problem(holder, f"notify:{channel}", lost, kind="verify", fingerprint=outcome)
         except Exception:
             log.exception("could not record the state of the %s channel", channel)
+            return False
 
     async def _retry(self, attempt, delays=None) -> str:
         """Tries once and again after each delay; the last outcome."""

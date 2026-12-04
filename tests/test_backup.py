@@ -119,3 +119,21 @@ def test_restore_check_reports_a_damaged_or_missing_copy(client, tmp_path, capsy
     assert not backup.restore_check(bad).ok
     assert cli.main(["restore-check", str(bad)]) == 1
     assert cli.main(["restore-check", str(tmp_path / "missing.db")]) == 1
+
+
+def test_restore_check_never_writes_even_with_odd_names_or_a_raw_wal_copy(client, tmp_path):
+    import shutil
+
+    from app import cli
+    folder = tmp_path / "copies"
+    folder.mkdir()
+    odd = folder / "copia #1 ?.db"
+    assert cli.main(["backup", str(odd)]) == 0
+    assert backup.restore_check(odd).ok
+    assert sorted(p.name for p in folder.iterdir()) == ["copia #1 ?.db"]
+    raw = tmp_path / "raw" / "multicdn.db"
+    raw.parent.mkdir()
+    shutil.copy(backup.db_path(), raw)  # a plain cp of the live database (WAL mode)
+    before = raw.read_bytes()
+    backup.restore_check(raw)
+    assert raw.read_bytes() == before and sorted(p.name for p in raw.parent.iterdir()) == ["multicdn.db"]

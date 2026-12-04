@@ -47,15 +47,17 @@ def problem(state: Any, key: str, summary: str, *, domain: str | None = None,
     and again only if ``fingerprint`` changes. Returns whether an event was added."""
     now = now or datetime.now(UTC)
     data = _load(state, key)
+    changed = data is None
     if data is None:
         data = {"since": now, "alerted": False, "fp": fingerprint}
     elif data.get("fp", "") != fingerprint:
-        data["fp"], data["alerted"] = fingerprint, False
+        data["fp"], data["alerted"], changed = fingerprint, False, True
     added = False
     if not data["alerted"] and now - data["since"] >= after:
         _events(state).add(actor="auto", kind=kind, domain=domain, summary=summary)
-        data["alerted"] = added = True
-    _save(state, key, data)
+        data["alerted"] = added = changed = True
+    if changed:  # called every cycle while a problem lasts: write only when something changes
+        _save(state, key, data)
     return added
 
 

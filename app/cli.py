@@ -165,7 +165,10 @@ def main(argv: list[str] | None = None) -> int:
         print(tn("Database: sound. {events} history entries, the last one {when}", events=r.events,
                  when=r.last_event or "-"))
         print(tn("Domains: {domains}", domains=", ".join(r.domains) or "-"))
-        if r.key == "missing":
+        if r.key == "invalid":
+            print(tn("The master key is not valid (MULTICDN_SECRET_KEY or data/.secret_key): its {n} secrets cannot "
+                     "be checked", n=r.secrets), file=sys.stderr)
+        elif r.key == "missing":
             print(tn("No master key (MULTICDN_SECRET_KEY or data/.secret_key): its {n} secrets cannot be checked",
                      n=r.secrets), file=sys.stderr)
         elif r.undecryptable:

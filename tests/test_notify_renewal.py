@@ -403,3 +403,51 @@ def test_a_failing_listener_is_logged(tmp_path, caplog):
     store.listeners.append(broken)
     store.add(actor="auto", kind="alert", summary="x")
     assert store.stats()["count"] == 1 and "event listener failed" in caplog.text
+
+
+def test_channels_are_sent_at_once_so_one_retrying_does_not_delay_the_other():
+    order = []
+
+    class Slow(Notifier):
+        async def _telegram(self, text):
+            order.append("telegram")
+            await asyncio.sleep(0.2)
+            return "HTTP 500"
+
+        def _email(self, subject, body):
+            order.append("email")
+            return "ok"
+    n = Slow(FakeSecrets(telegram_token="t", telegram_chat_id="42", smtp_url="smtp://m.x.com", alert_email_to="o@x.com"),
+             retry_delays=(0,), late_retry=0)
+    assert asyncio.run(n.send(ev("switch", "Cambio"))) == {"telegram": "HTTP 500", "email": "ok"}
+    assert order.index("email") < 2  # email went out while Telegram was still failing
+
+
+def test_first_failure_is_one_history_entry_naming_the_lost_alert(client):
+    state, n, calls, _ = _channel(client, [500] * 3)
+    asyncio.run(n.send(ev("alert", "Bloqueo")))
+    lost = [e for e in state.events.list(limit=10) if e.kind == "verify"]
+    assert len(lost) == 1 and "Bloqueo" in lost[0].summary
+
+
+def test_a_failing_channel_is_closed_by_a_recheck_or_a_new_setting(client, monkeypatch):
+    from app import alerts, notify, tasks
+    state, n, calls, _ = _channel(client, [500] * 3)
+    asyncio.run(n.send(ev("alert", "Bloqueo")))
+
+    async def still_down(token, chat):
+        return False, "rejected"
+    monkeypatch.setattr(notify, "verify_telegram", still_down)
+    asyncio.run(tasks.recheck_channels(state))
+    assert "notify:telegram" in alerts.active(state)
+
+    async def back(token, chat):
+        return True, "sent"
+    monkeypatch.setattr(notify, "verify_telegram", back)
+    asyncio.run(tasks.recheck_channels(state))
+    assert "notify:telegram" not in alerts.active(state)
+    assert "vuelven a llegar por Telegram" in state.events.list(limit=1)[0].summary
+
+    alerts.problem(state, "notify:telegram", "x", kind="verify")  # failing again
+    r = client.post("/ajustes/notificaciones/canal/telegram", data={"telegram_chat_id": "-1001"}, follow_redirects=False)
+    assert r.status_code == 303 and "notify:telegram" not in alerts.active(state)
