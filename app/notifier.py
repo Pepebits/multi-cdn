@@ -20,22 +20,33 @@ import smtplib
 import ssl
 import time
 from email.message import EmailMessage
+from types import SimpleNamespace
 from urllib.parse import unquote, urlparse
 
 import httpx
 
-from . import event_codes
+from . import alerts, event_codes
 from .i18n import tn
 
 log = logging.getLogger("multicdn.notify")
 DEDUP_SECONDS = 600
 BLOCK_BURST, BLOCK_WINDOW = 4, 3600
 RETRY_DELAYS = (5, 30)  # seconds before the 2nd and 3rd attempt of a failed delivery
+LATE_RETRY = 300  # one more attempt for switches and errors, the alerts that must not be lost
 BLOCK_CODES = (event_codes.BLOCK_START, event_codes.BLOCK_END)
 # Configuración que se avisa: la primera preparación y las renovaciones automáticas (una
 # actualización la lanza el usuario, que ya lo ve en el panel).
 NOTIFIED_CONFIG = (event_codes.GCORE_PREPARED, event_codes.CERT_RENEWED, event_codes.WEEKLY_SUMMARY)
 ICON = {"switch": "🔀", "alert": "⚠️", "error": "❌", "auth": "🔐", "config": "✅"}
+
+
+CHANNEL_SECRETS = {"telegram": ("telegram_token", "telegram_chat_id"), "email": ("smtp_url", "alert_email_to")}
+
+
+def failing_channels(state) -> list[str]:
+    """Configured channels whose last delivery failed (a channel removed since does not count)."""
+    return sorted(key.removeprefix("notify:") for key in alerts.active(state, "notify:")
+                  if all(state.secrets.get(k) for k in CHANNEL_SECRETS.get(key.removeprefix("notify:"), ("-",))))
 
 
 def should_notify(event: dict) -> bool:
@@ -71,12 +82,17 @@ def format_text(event: dict) -> tuple[str, str]:
 
 
 class Notifier:
-    def __init__(self, secrets, client_factory=httpx.AsyncClient, events=None, retry_delays=RETRY_DELAYS):
+    def __init__(self, secrets, client_factory=httpx.AsyncClient, events=None, retry_delays=RETRY_DELAYS,
+                 late_retry: float = LATE_RETRY, track: bool = True):
         self.secrets = secrets
         self.client_factory = client_factory
         # Where to note an alert that could not be delivered (the history); None in tests.
         self.events = events
         self.retry_delays = retry_delays
+        self.late_retry = late_retry
+        # Keep "notify:<channel>" open problems (the panel; not the CLI, which only sends).
+        self.track = track and events is not None
+        self._tasks: set[asyncio.Task] = set()  # a task without a reference can be collected mid-send
         self._recent: dict[str, float] = {}
         self._block_sent: dict[str, list[float]] = {}  # dominio -> envíos de inicio/fin de bloqueo en la última hora
 
@@ -102,16 +118,20 @@ class Notifier:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return  # fuera del servidor (CLI, scripts): sin envío
-        loop.create_task(self.send(event))
+        task = loop.create_task(self.send(event))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     async def send(self, event: dict) -> dict[str, str]:
         subject, body = format_text(event)
+        delays = self.retry_delays + ((self.late_retry,) if event["kind"] in ("switch", "error") else ())
         results = {}
         if self.secrets.get("telegram_token") and self.secrets.get("telegram_chat_id"):
-            results["telegram"] = await self._retry(lambda: self._telegram(body))
+            results["telegram"] = await self._retry(lambda: self._telegram(body), delays)
         if self.secrets.get("smtp_url") and self.secrets.get("alert_email_to"):
-            results["email"] = await self._retry(lambda: asyncio.to_thread(self._email, subject, body))
+            results["email"] = await self._retry(lambda: asyncio.to_thread(self._email, subject, body), delays)
         for channel, outcome in results.items():
+            self._track(channel, outcome)
             if outcome != "ok":
                 log.error("%s notification not sent: %s", channel, outcome)
                 if self.events is not None:  # kind "verify" is never notified: no loop
@@ -120,10 +140,25 @@ class Notifier:
                         error=outcome, summary=event["summary"][:200]))
         return results
 
-    async def _retry(self, attempt) -> str:
-        """Tries once and again after each delay in retry_delays; the last outcome."""
+    def _track(self, channel: str, outcome: str) -> None:
+        """An open problem while a channel fails, so it shows in the panel and the heartbeat."""
+        if not self.track:
+            return
+        holder = SimpleNamespace(events=self.events)
+        try:
+            if outcome == "ok":
+                alerts.clear(holder, f"notify:{channel}")
+            else:  # "verify": recorded, never notified (the channel is what fails)
+                alerts.problem(holder, f"notify:{channel}", tn("Alerts are not being delivered by {channel} ({error})",
+                                                                channel=channel.capitalize(), error=outcome),
+                               kind="verify", fingerprint=outcome)
+        except Exception:
+            log.exception("could not record the state of the %s channel", channel)
+
+    async def _retry(self, attempt, delays=None) -> str:
+        """Tries once and again after each delay; the last outcome."""
         outcome = await attempt()
-        for delay in self.retry_delays:
+        for delay in self.retry_delays if delays is None else delays:
             if outcome == "ok":
                 break
             await asyncio.sleep(delay)

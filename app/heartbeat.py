@@ -144,6 +144,9 @@ CF_FAILING = N_("reading Cloudflare has been failing for more than 15 min")
 FEED_OLD = N_("block feed without recent data")
 FEED_STALE = N_("block feed answering with old data: automatic switching is not deciding")
 CALENDAR_DOWN = N_("match calendar not available")
+NOT_DELIVERED = {"telegram": N_("alerts are not being delivered by Telegram"),
+                 "email": N_("alerts are not being delivered by email")}
+NOT_DELIVERED_ANY = N_("alerts are not being delivered")
 DRY_RUN = N_("dry run mode")
 LIVE = N_("live mode")
 
@@ -161,6 +164,9 @@ def checks(state, now: datetime | None = None) -> tuple[list[str], list[str]]:
         cf_ok_at = getattr(state, "cf_ok_at", {})
         if any((last := cf_ok_at.get(n, since)) is None or now - last > CF_MAX for n in _needs_cf(state)):
             failures.append(CF_FAILING)
+    from .notifier import failing_channels
+    for channel in failing_channels(state):  # this ping may be the only alert that gets out
+        failures.append(NOT_DELIVERED.get(channel, NOT_DELIVERED_ANY))
     if state.feed is None or now - state.feed.fetched_at > FEED_WARN:
         notes.append(FEED_OLD)
     elif state.feed.is_stale(now):

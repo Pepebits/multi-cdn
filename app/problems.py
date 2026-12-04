@@ -80,6 +80,13 @@ def _alert_items(state, now: datetime) -> list[Problem]:
             name = key.removeprefix("flapping:")
             out.append(Problem(key, "warn", tr("{domain}: too many switches in 6 h, it stays on Gcore for now",
                                                domain=name), since, _domain_href(name), name))
+        elif key.startswith("notify:"):
+            from .notifier import failing_channels
+            if key.removeprefix("notify:") not in failing_channels(state):
+                continue
+            channel = key.removeprefix("notify:").capitalize()
+            out.append(Problem(key, "error", tr("Alerts are not being delivered by {channel}", channel=channel), since,
+                               "/ajustes/notificaciones", _settings("Notifications")))
         elif key == "cf_ranges":
             out.append(Problem(key, "warn", tr("Cloudflare's IP ranges have not been downloaded for days: using the "
                                                "last known list"), since, None, None))

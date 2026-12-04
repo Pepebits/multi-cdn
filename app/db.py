@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,6 +12,8 @@ from pathlib import Path
 
 from .error_reporting import scrub_origin
 from .i18n import tr
+
+log = logging.getLogger("multicdn")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
@@ -108,7 +111,7 @@ class EventStore:
             try:
                 listener(event)
             except Exception:  # un aviso fallido nunca debe impedir registrar el evento
-                pass
+                log.exception("event listener failed")
 
     def _scrub(self, text: str) -> str:
         return self.scrubber(text) if self.scrubber and text else text

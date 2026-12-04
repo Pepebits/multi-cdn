@@ -348,3 +348,58 @@ def test_renewal_does_not_wait_past_the_last_week(make_client, monkeypatch):
     state, calls = _renewal_setup(make_client, monkeypatch, days_left=5)
     state.blocked_domains.add("example.com")  # busy, but only 5 days left: renew anyway
     assert asyncio.run(gcore_setup.renew_due_certificates(state)) == ["example.com"] and calls["resource"] == 1
+
+
+def _channel(client, answers):
+    from app import heartbeat
+    state = client.app.state.mc
+    state.secrets.set("telegram_token", "t")
+    state.secrets.set("telegram_chat_id", "42")
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        status = answers.pop(0) if answers else 200
+        return httpx.Response(status, json={"ok": status == 200})
+    transport = httpx.MockTransport(handler)
+    n = Notifier(state.secrets, client_factory=lambda **kw: httpx.AsyncClient(transport=transport, **kw),
+                 events=state.events, retry_delays=(0, 0), late_retry=0)
+    return state, n, calls, heartbeat
+
+
+def test_a_failing_channel_is_an_open_problem_and_fails_the_heartbeat(client):
+    from app import problems
+    state, n, calls, heartbeat = _channel(client, [500] * 3)
+    assert asyncio.run(n.send(ev("alert", "Bloqueo"))) == {"telegram": "HTTP 500"}
+    assert any(p.key == "notify:telegram" for p in problems.open_problems(state))
+    failures, _ = heartbeat.checks(state)
+    assert "alerts are not being delivered by Telegram" in failures
+    assert asyncio.run(n.send(ev("alert", "Otro"))) == {"telegram": "ok"}  # delivered again: closed
+    assert not any(p.key == "notify:telegram" for p in problems.open_problems(state))
+    assert "alerts are not being delivered by Telegram" not in heartbeat.checks(state)[0]
+
+
+def test_a_removed_channel_is_not_a_problem(client):
+    from app import problems
+    state, n, calls, heartbeat = _channel(client, [500] * 3)
+    asyncio.run(n.send(ev("alert", "Bloqueo")))
+    state.secrets.delete("telegram_token")
+    assert not any(p.key == "notify:telegram" for p in problems.open_problems(state))
+
+
+def test_switches_and_errors_get_one_late_retry(client):
+    state, n, calls, _ = _channel(client, [500] * 3)
+    assert asyncio.run(n.send(ev("switch", "Cambio a Gcore"))) == {"telegram": "ok"} and len(calls) == 4
+    state, n, calls, _ = _channel(client, [500] * 3)
+    assert asyncio.run(n.send(ev("alert", "Bloqueo"))) == {"telegram": "HTTP 500"} and len(calls) == 3
+
+
+def test_a_failing_listener_is_logged(tmp_path, caplog):
+    from app.db import EventStore
+    store = EventStore(tmp_path / "e.db")
+
+    def broken(event):
+        raise RuntimeError("boom")
+    store.listeners.append(broken)
+    store.add(actor="auto", kind="alert", summary="x")
+    assert store.stats()["count"] == 1 and "event listener failed" in caplog.text
