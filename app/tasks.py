@@ -25,6 +25,16 @@ from .signals import dnscheck, hayahora
 from .state import State
 
 log = logging.getLogger("multicdn")
+_background: set[asyncio.Task] = set()
+
+
+def spawn(coro) -> asyncio.Task:
+    """create_task that keeps a reference until it ends: the event loop holds only a weak one,
+    so an unreferenced task can be collected before it finishes."""
+    task = asyncio.create_task(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+    return task
 FEED_FAST = 90          # seconds between feed reads while something is going on (ADR-001)
 FEED_INTERVAL_OPTIONS = (90, 120, 180, 300)  # idle interval, Settings → Automatic switching; never above 300 (is_stale: 10 min)
 FEED_FAST_MASS = 10     # Cloudflare IPs blocked at ≥3 ISPs that already count as "something going on" (not validated)
@@ -202,7 +212,7 @@ async def run_engine(state: State) -> None:
         def recheck(domain: str, target: str, hostnames: list[str]):
             expect_dns(state, domain, target, hostnames)
             if os.environ.get("MULTICDN_OFFLINE") != "1":
-                asyncio.create_task(recheck_dns_soon(state))
+                spawn(recheck_dns_soon(state))
         await failover.evaluate(state, on_switched=recheck)
 
 

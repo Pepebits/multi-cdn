@@ -181,7 +181,7 @@ def cdn_segments(events, failover_hosts: list[str], current: dict[str, str], sta
                 state[host] = _segment_kind(kind)
         timeline.append((e.ts, domain_kind()))
     segments: list[Segment] = []
-    for (t0, kind), (t1, _) in zip(timeline, timeline[1:] + [(end, None)]):
+    for (t0, kind), (t1, _) in zip(timeline, timeline[1:] + [(end, None)], strict=True):
         s, e_ = max(t0, start), min(t1, end)
         if s < e_:
             if segments and segments[-1].kind == kind and segments[-1].end == s:

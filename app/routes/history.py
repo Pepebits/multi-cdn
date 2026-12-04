@@ -83,7 +83,7 @@ async def _stats_traffic(s: State, start: datetime, end: datetime) -> tuple[dict
             continue
         secret: str = token  # narrowed for the lambda below
         try:
-            by_resource |= await _cached(s, ("gc", cred.id, start.date()), lambda: gcore.traffic_series(secret, start, end))
+            by_resource |= await _cached(s, ("gc", cred.id, start.date()), lambda: gcore.traffic_series(secret, start, end))  # noqa: B023 (awaited here)
         except (RuntimeError, httpx.HTTPError) as exc:
             errors.append(f"{cred.label}: {exc}")
     names = {d.gcore_resource_id: n for n, d in s.inventory.domains.items() if d.gcore_resource_id}
@@ -120,7 +120,7 @@ async def estadisticas(request: Request, dias: int = 7):
         gcore_time += dp.gcore_time
         exposed_time += dp.exposed_total
         segs, ivs = dp.segments, dp.blocks
-        for iv, on_gcore, exposed in zip(ivs, dp.on_gcore, dp.exposed):
+        for iv, on_gcore, exposed in zip(ivs, dp.on_gcore, dp.exposed, strict=False):
             iv_end = iv.end or now
             match = next((label for b0, b1, label in bands if b0 < iv_end and b1 > iv.start), None)
             episodes.append({"domain": name, "start": iv.start, "end": iv.end, "duration": stats.fmt_duration(iv.duration(now)),

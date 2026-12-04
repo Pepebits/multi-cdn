@@ -39,3 +39,15 @@ markers = ["e2e: browser tests with Playwright against a running panel"]
 include = ["app"]
 typeCheckingMode = "basic"
 pythonVersion = "3.15"
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+# Bugs, not style: pyflakes, pycodestyle errors, bugbear, async pitfalls and tasks without a reference.
+select = ["E", "F", "B", "ASYNC", "RUF006"]
+ignore = ["E501"]  # long lines are a style choice here (Spanish comments, messages)
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["E702", "E731", "E741"]
+"tests/conftest.py" = ["E402"]  # the environment is set before the app is imported

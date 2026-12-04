@@ -3,7 +3,6 @@ redirects with messages and the settings/auth helpers used by more than one sect
 
 from __future__ import annotations
 
-import asyncio
 import hmac
 import os
 from contextvars import ContextVar
@@ -23,6 +22,7 @@ from ..i18n import N_, tn, tr
 from ..signals import hayahora
 from ..state import State
 from ..tasks import (
+    spawn,
     refresh_cloudflare,
     refresh_dns,
 )
@@ -169,8 +169,8 @@ def state_version(s: State) -> str:
 async def _after_inventory_change(state: State) -> None:
     state.reload()
     if os.environ.get("MULTICDN_OFFLINE") != "1":
-        asyncio.create_task(refresh_dns(state))
-        asyncio.create_task(refresh_cloudflare(state))
+        spawn(refresh_dns(state))
+        spawn(refresh_cloudflare(state))
 
 
 def _card(url, card: str, **params) -> RedirectResponse:

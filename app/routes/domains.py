@@ -3,7 +3,6 @@ switches and the automatic-switching controls."""
 
 from __future__ import annotations
 
-import asyncio
 import os
 from datetime import UTC, datetime, timedelta
 
@@ -22,6 +21,7 @@ from ..providers.cloudflare import OriginExposureError, plan_to_gcore
 from ..signals import calendar as match_calendar
 from ..state import State
 from ..tasks import (
+    spawn,
     check_gcore_ready,
     expect_dns,
     recheck_dns_soon,
@@ -328,7 +328,7 @@ async def gcore_preparar(request: Request, name: str):
         return _back(request.url_for("dominio", name=name), error=tr("A preparation is already in progress"))
     job = s.jobs[name] = Job(domain=name)
     s.events.add(actor=_actor(request), kind="config", domain=name, summary=tn("Gcore preparation started"))
-    asyncio.create_task(prepare_domain(s, name, job))
+    spawn(prepare_domain(s, name, job))
     return RedirectResponse(str(request.url_for("dominio", name=name)) + "#gcore", status_code=303)
 
 
@@ -431,7 +431,7 @@ async def volver_cloudflare(request: Request, name: str, confirm: str = Form("")
     if not simulated:
         expect_dns(s, name, "cloudflare", [row[0] for row in diff])
     if not simulated and os.environ.get("MULTICDN_OFFLINE") != "1":
-        asyncio.create_task(recheck_dns_soon(s))
+        spawn(recheck_dns_soon(s))
     if simulated:
         msg = tr("Simulated return (dry run): DNS was not touched. Automatic switching for this domain is paused for 1 h")
     else:
@@ -463,7 +463,7 @@ async def cambiar(request: Request, name: str, target: str = Form(...), confirm:
     if not simulated:
         expect_dns(s, name, "gcore", [row[0] for row in diff])
     if not simulated and os.environ.get("MULTICDN_OFFLINE") != "1":
-        asyncio.create_task(recheck_dns_soon(s))
+        spawn(recheck_dns_soon(s))
     if simulated:
         msg = tr("Simulated switch (dry run): DNS was not touched. Automatic switching for this domain is paused for 1 h")
     else:
@@ -497,7 +497,7 @@ async def automatico_reanudar(request: Request, name: str):
     _require_domain(s, name)
     s.engine.resume(name)
     s.events.add(actor=_actor(request), kind="config", domain=name, summary=tn("Automatic switching resumed"))
-    asyncio.create_task(run_engine(s))
+    spawn(run_engine(s))
     return _back(request.url_for("dominio", name=name), ok=tr("Automatic switching resumed"))
 
 

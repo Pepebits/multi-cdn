@@ -1,5 +1,3 @@
-import pytest
-from fastapi.testclient import TestClient
 
 
 def test_pages_render(client):
@@ -174,7 +172,6 @@ def test_notification_channel_saves_all_fields_and_keeps_empty_ones(client):
 
 def test_cloudflare_sync_detects_tunnel_and_never_stores_origin_ip(client, monkeypatch):
     import asyncio
-    import sqlite3
 
     from app.tasks import refresh_cloudflare
     from app.providers import cloudflare as cfmod

@@ -52,7 +52,11 @@ def _scrub_ip(match: re.Match[str]) -> str:
     return "[ip]"
 
 
-_origin_ips: Callable[[], Iterable[str]] = lambda: ()
+def _no_origin_ips() -> Iterable[str]:
+    return ()
+
+
+_origin_ips: Callable[[], Iterable[str]] = _no_origin_ips
 _TELEGRAM, _URL_CREDENTIALS = _SECRETS[0], _SECRETS[2]
 
 
@@ -328,7 +332,7 @@ def dsn_problem(dsn: str) -> str | None:
         return "shape"
     try:
         parts = urlsplit(dsn)
-        parts.port
+        _ = parts.port  # raises ValueError on a bad port
     except ValueError:
         return "shape"
     if parts.scheme != "https":

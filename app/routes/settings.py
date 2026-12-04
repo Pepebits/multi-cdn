@@ -22,6 +22,7 @@ from ..providers import gcore
 from ..secrets_store import CREDENTIALS
 from ..state import State
 from ..tasks import (
+    spawn,
     FEED_INTERVAL_OPTIONS,
     feed_interval,
     feed_mode,
@@ -84,7 +85,7 @@ async def _check_credential(s: State, cred_id: int) -> tuple[bool, str]:
         ok, msg = await gcore.verify_token(secret)
         scope = None
         if ok and os.environ.get("MULTICDN_OFFLINE") != "1":
-            asyncio.create_task(refresh_usage(s))
+            spawn(refresh_usage(s))
     s.creds.record_check(cred_id, ok, msg, scope)
     return ok, msg
 
@@ -389,7 +390,7 @@ async def cuota_guardar(request: Request, gcore_quota_gb: int = Form(...)):
         return _card(url, "cuota", error=tr("Quota: {error}", error=exc))
     s.events.add(actor=_actor(request), kind="config", summary=tn("Gcore monthly quota: {gb} GB", gb=gcore_quota_gb))
     if os.environ.get("MULTICDN_OFFLINE") != "1":
-        asyncio.create_task(refresh_usage(s))
+        spawn(refresh_usage(s))
     return _card(url, "cuota", ok=tr("Quota saved: {gb} GB per month", gb=gcore_quota_gb))
 
 
