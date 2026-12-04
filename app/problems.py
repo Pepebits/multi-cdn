@@ -76,6 +76,11 @@ def _alert_items(state, now: datetime) -> list[Problem]:
             codes = failover.readiness(state, cfg)
             anchor = "#gcore" if codes == ["not_prepared"] else "#config"
             out.append(Problem(key, "warn", text, since, _domain_href(name, anchor), name))
+        elif key.startswith("not_in_feed:"):
+            name = key.removeprefix("not_in_feed:")
+            out.append(Problem(key, "warn", tr("{domain}: its Cloudflare IPs are not in the block feed, the reactive "
+                                               "policy would never switch it", domain=name),
+                               since, _domain_href(name, "#config"), name))
         elif key.startswith("flapping:"):
             name = key.removeprefix("flapping:")
             out.append(Problem(key, "warn", tr("{domain}: too many switches in 6 h, it stays on Gcore for now",

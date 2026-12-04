@@ -98,5 +98,7 @@
   "{ip} on {isp}": "{ip} en {isp}",
   "{isp}: blocked": "{isp}: bloqueada",
   "{text}. Next match: {match}, {when}": "{text}. Próximo partido: {match}, {when}",
-  "Return to Cloudflare postponed: {count} switches in 6 h. It stays on Gcore until {time}": "Vuelta a Cloudflare aplazada: {count} cambios en 6 h. Se queda en Gcore hasta las {time}"
+  "Return to Cloudflare postponed: {count} switches in 6 h. It stays on Gcore until {time}": "Vuelta a Cloudflare aplazada: {count} cambios en 6 h. Se queda en Gcore hasta las {time}",
+  "Its Cloudflare IPs are in the block feed again": "Sus IPs de Cloudflare vuelven a estar en el feed de bloqueos",
+  "None of its Cloudflare IPs is in the block feed: with the reactive policy it would never switch to Gcore. Use the preventive policy or check its DNS": "Ninguna de sus IPs de Cloudflare está en el feed de bloqueos: con la política reactiva nunca cambiaría a Gcore. Usa la política preventiva o revisa su DNS"
 }

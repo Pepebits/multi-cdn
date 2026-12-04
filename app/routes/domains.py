@@ -385,7 +385,7 @@ async def _delete_domain(request, s, name, domain, back, dns_action, delete_gcor
 
     s.store.delete_domain(name)
     s.engine.forget(name)
-    for prefix in ("auto_not_ready", "flapping", "gcore_ready", "gcore_serving"):
+    for prefix in ("auto_not_ready", "flapping", "not_in_feed", "gcore_ready", "gcore_serving"):
         alerts.forget(s, f"{prefix}:{name}")
     where = DELETE_WHERE[dns_action]
     gcore_deleted = bool(delete_gcore and domain.gcore_resource_id)

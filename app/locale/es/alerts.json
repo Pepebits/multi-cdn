@@ -80,5 +80,6 @@
   "Alerts are not being delivered by {channel}": "Los avisos no llegan por {channel}",
   "alerts are not being delivered by Telegram": "los avisos no llegan por Telegram",
   "alerts are not being delivered by email": "los avisos no llegan por email",
-  "alerts are not being delivered": "los avisos no llegan"
+  "alerts are not being delivered": "los avisos no llegan",
+  "{domain}: its Cloudflare IPs are not in the block feed, the reactive policy would never switch it": "{domain}: sus IPs de Cloudflare no están en el feed de bloqueos, la política reactiva nunca lo cambiaría"
 }

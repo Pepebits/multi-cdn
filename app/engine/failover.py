@@ -414,6 +414,24 @@ def check_readiness(state, now: datetime) -> None:
                          kind="config", now=now)
 
 
+NOT_IN_FEED_AFTER = timedelta(hours=6)
+
+
+def check_feed_coverage(state, views, now: datetime) -> None:
+    """A reactive domain switches only on a block the feed reports on its own Cloudflare IPs: if
+    none of them is in the feed it can never switch. Alert after 6 h (Cloudflare rotates IPs)."""
+    for view in views:
+        cfg = state.inventory.domains.get(view.name)
+        key = f"not_in_feed:{view.name}"
+        if cfg is None or cfg.policy != "reactive" or view.monitored_ips:
+            alerts.clear(state, key, tn("Its Cloudflare IPs are in the block feed again"), domain=view.name,
+                         kind="config", now=now)
+        elif view.cf_ips and any(h.failover for h in cfg.hostnames):
+            alerts.problem(state, key, tn("None of its Cloudflare IPs is in the block feed: with the reactive policy "
+                                          "it would never switch to Gcore. Use the preventive policy or check its "
+                                          "DNS"), domain=view.name, after=NOT_IN_FEED_AFTER, now=now)
+
+
 def _fmt(t: datetime, now: datetime | None = None, lang: str | None = None) -> str:
     """Hour in UTC, with the day only when it is not today (the panel's one date format)."""
     return format_when(t, lang, now=now, compact=True)
@@ -481,7 +499,13 @@ async def evaluate(state, now: datetime | None = None, on_switched=None) -> None
     mass = state.feed.blocked_ips() if feed_ok and state.feed is not None else 0
     state.engine.reload()
     healthy = True
-    for view in state.views():
+    views = state.views()
+    if feed_ok:  # with no fresh feed "not in the feed" means nothing
+        try:
+            check_feed_coverage(state, views, now)
+        except Exception:
+            log.exception("engine: feed coverage check failed")
+    for view in views:
         cfg = state.inventory.domains.get(view.name)
         if cfg is None or not eligible(cfg) or not any(h.failover for h in view.hosts):
             continue

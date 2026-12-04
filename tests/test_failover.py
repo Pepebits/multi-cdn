@@ -690,3 +690,35 @@ def test_return_restores_only_moved_hostnames(st):
     st.resolutions = {h: Resolution(h, (CF_IP,), None, "cloudflare") for h in ("example.com", "www.example.com")}
     diff, _ = asyncio.run(failover.return_to_cloudflare(st, "example.com", force_all=True, only_switchable=True))
     assert [row[0] for row in diff] == ["example.com", "www.example.com"]
+
+
+def test_reactive_domain_whose_ips_are_not_in_the_feed_alerts_after_6_hours(st):
+    from app import alerts, problems
+    st.store.upsert_domain("example.com", policy="reactive", priority="critical")
+    st.reload()
+    other = parse_feed({"lastUpdate": T0.strftime("%Y-%m-%d %H:%M:%SZ"), "data": [
+        {"ip": "104.16.0.1", "isp": "Movistar", "description": "Cloudflare",
+         "stateChanges": [{"timestamp": T0.strftime("%Y-%m-%d %H:%M:%SZ"), "state": False}]}]})
+    st.feed = other
+    run(st, T0)
+    assert "not_in_feed:example.com" in alerts.active(st)
+    assert not any(e.kind == "alert" and "feed" in e.summary for e in st.events.list(limit=20))
+    later = T0 + failover.NOT_IN_FEED_AFTER
+    other.last_update = other.fetched_at = later
+    run(st, later)
+    assert any(p.key == "not_in_feed:example.com" for p in problems.open_problems(st, later))
+    st.feed = feed(False, later + timedelta(minutes=1))  # its IP is in the feed again
+    run(st, later + timedelta(minutes=1))
+    assert "not_in_feed:example.com" not in alerts.active(st)
+    assert "vuelven a estar en el feed" in st.events.list(limit=1)[0].summary
+
+
+def test_preventive_domain_not_in_the_feed_is_not_alerted(st):
+    from app import alerts
+    assert st.inventory.domains["example.com"].policy == "preventive"
+    st.feed = feed(False)
+    st.resolutions = {h: Resolution(h, ("104.16.9.9",), None, "cloudflare") for h in ("example.com", "www.example.com")}
+    for t in (T0, T0 + failover.NOT_IN_FEED_AFTER):
+        st.feed = parse_feed({"lastUpdate": t.strftime("%Y-%m-%d %H:%M:%SZ"), "data": []})
+        run(st, t)
+    assert "not_in_feed:example.com" not in alerts.active(st)
