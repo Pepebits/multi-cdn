@@ -106,8 +106,8 @@ def test_failed_backup_check_keeps_cloudflare_and_alerts_once(st, monkeypatch):
     assert not switches(st) and len(errors) == 1 and "Sigue en Cloudflare" in errors[0].summary
 
 
-def test_flapping_pauses_the_domain(st):
-    t = T0
+def _flap(st, t):
+    """FLAP_MAX switches 16 min apart (to Gcore, back, to Gcore, back): ends on Cloudflare."""
     for i in range(failover.FLAP_MAX):
         st.feed = feed(i % 2 == 0, t)
         es = st.engine.get("example.com")
@@ -115,11 +115,39 @@ def test_flapping_pauses_the_domain(st):
         st.engine.save(es)
         run(st, t)
         t += timedelta(minutes=16)
-    assert len(switches(st)) == failover.FLAP_MAX
+    assert len(switches(st)) == failover.FLAP_MAX and not st.engine.get("example.com").sim_backup
+    return t
+
+
+def test_flap_limit_never_holds_back_a_switch_to_gcore(st):
+    t = _flap(st, T0)
+    st.feed = feed(True, t)
+    run(st, t)  # third block in 6 h: it must go to Gcore
+    es = st.engine.get("example.com")
+    assert len(switches(st)) == failover.FLAP_MAX + 1 and es.sim_backup and not es.paused
+
+
+def test_flap_limit_postpones_the_return_until_the_window_has_room(st):
+    t = _flap(st, T0)
     st.feed = feed(True, t)
     run(st, t)
-    assert st.engine.get("example.com").paused and len(switches(st)) == failover.FLAP_MAX
-    assert "en pausa" in st.events.list(limit=1)[0].summary
+    for minutes in (16, 32):  # the block is over, but the return waits: it stays on Gcore
+        now = t + timedelta(minutes=minutes)
+        st.feed = feed(False, now)
+        es = st.engine.get("example.com")
+        es.clear_since = now - timedelta(hours=1)
+        st.engine.save(es)
+        run(st, now)
+    alerts_ = [e for e in st.events.list(limit=50) if e.kind == "alert" and "aplazada" in e.summary]
+    assert len(switches(st)) == failover.FLAP_MAX + 1 and len(alerts_) == 1  # one alert, not one per cycle
+    assert st.engine.get("example.com").sim_backup and not st.engine.get("example.com").paused
+    from app import problems
+    assert any(p.key == "flapping:example.com" for p in problems.open_problems(st, t + timedelta(minutes=32)))
+    later = T0 + failover.FLAP_WINDOW + timedelta(minutes=20)  # the oldest switches left the window
+    st.feed = feed(False, later)
+    run(st, later)
+    assert switches(st)[0].transition == "GCORE → CF"
+    assert not any(p.key == "flapping:example.com" for p in problems.open_problems(st, later))
 
 
 def test_manual_change_holds_automation(st, client):
@@ -447,13 +475,14 @@ def test_cli_english_command_names(tmp_path, monkeypatch, capsys):
 
 # ---------------------------------------------------------------- arreglos de la revisión de la 0.2.0
 
-def test_resume_after_flap_pause_forgets_recent_switches(st):
-    test_flapping_pauses_the_domain(st)
-    t = T0 + timedelta(minutes=16 * failover.FLAP_MAX + 20)
+def test_resume_a_domain_paused_by_an_older_version(st):
+    es = st.engine.get("example.com")
+    es.paused, es.hold_reason = True, "demasiados cambios"  # 0.3.x paused after too many switches
+    st.engine.save(es)
     st.engine.resume("example.com")
-    st.feed = feed(True, t)
-    run(st, t)
-    assert not st.engine.get("example.com").paused  # reanudar no vuelve a pausar en el siguiente ciclo
+    st.feed = feed(True, T0)
+    run(st, T0)
+    assert not st.engine.get("example.com").paused and len(switches(st)) == 1
 
 
 def test_same_failure_alerts_again_after_the_need_to_switch_ends(st, monkeypatch):

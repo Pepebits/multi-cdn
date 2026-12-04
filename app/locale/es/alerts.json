@@ -72,5 +72,8 @@
   "Turn off": "Desactivar",
   "Turn on": "Activar",
   "Cloudflare API is not answering for the credential \"{label}\" ({error}): {n} domain(s) affected. Switching would fail until it recovers; the sites keep working through Cloudflare": "La API de Cloudflare no responde para la credencial «{label}» ({error}): {n} dominio(s) afectado(s). El cambio fallaría hasta que se recupere; las webs siguen funcionando a través de Cloudflare",
-  "Cloudflare API answered HTTP {status}: probably an outage on their side (cloudflarestatus.com)": "la API de Cloudflare respondió HTTP {status}: probablemente una caída suya (cloudflarestatus.com)"
+  "Cloudflare API answered HTTP {status}: probably an outage on their side (cloudflarestatus.com)": "la API de Cloudflare respondió HTTP {status}: probablemente una caída suya (cloudflarestatus.com)",
+  "{domain}: too many switches in 6 h, it stays on Gcore for now": "{domain}: demasiados cambios en 6 h, de momento se queda en Gcore",
+  "Cloudflare's IP ranges have not been downloaded for days: the panel keeps using the last known list": "Hace días que no se pueden descargar los rangos de IP de Cloudflare: el panel sigue usando la última lista conocida",
+  "Cloudflare's IP ranges have not been downloaded for days: using the last known list": "Hace días que no se pueden descargar los rangos de IP de Cloudflare: se usa la última lista conocida"
 }

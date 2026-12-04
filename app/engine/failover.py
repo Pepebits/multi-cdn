@@ -12,8 +12,8 @@ Cada ciclo (tras leer el feed de bloqueos o comprobar el DNS) decide por dominio
 Salvaguardas:
   - Política «manual»: nunca cambia nada, solo avisa.
   - Feed caído o desactualizado: no decide nada (ni ir ni volver).
-  - Como mínimo 15 min entre cambios de un mismo dominio; con más de 4 cambios en 6 h
-    se pausa el automático de ese dominio y avisa.
+  - Como mínimo 15 min entre cambios de un mismo dominio. Con 4 cambios en 6 h aplaza la
+    vuelta a Cloudflare (se queda en Gcore) y avisa; ir a Gcore nunca se frena por este tope.
   - Un cambio hecho a mano desde el panel pausa el automático de ese dominio 1 h.
   - Si la comprobación previa de Gcore falla, no cambia: sigue en Cloudflare y avisa
     (nunca se recurre a exponer el origen).
@@ -459,6 +459,7 @@ async def evaluate(state, now: datetime | None = None, on_switched=None) -> None
 
     now = now or datetime.now(UTC)
     if not auto_enabled(state):
+        state.engine_ok_at = now  # nothing to do is a completed cycle: turning it on is not "stopped"
         return
     try:
         check_readiness(state, now)
@@ -503,13 +504,17 @@ async def _act(state, view, cfg, st: DomainState, decision: Decision, now: datet
     st.switches = [t for t in st.switches if now - t < FLAP_WINDOW]
     if st.switches and now - max(st.switches) < MIN_GAP:
         return
-    if len(st.switches) >= FLAP_MAX:
-        st.paused = True
-        st.hold_reason = "demasiados cambios"
-        state.events.add(actor="auto", kind="alert", domain=name,
-                         summary=tn("Automatic switching paused: {count} switches in 6 h. "
-                                    "Check the domain and resume it from the panel", count=len(st.switches)))
+    flap_key = f"flapping:{name}"
+    if decision.action == "return" and len(st.switches) >= FLAP_MAX:
+        # Too many switches: it stays on Gcore until the window has room again. Going to Gcore is
+        # never held back by this limit: a third block in 6 h must not find the domain on Cloudflare.
+        alerts.problem(state, flap_key, tn("Return to Cloudflare postponed: {count} switches in 6 h. It stays on "
+                                           "Gcore until {time}", count=len(st.switches),
+                                           time=_fmt(min(st.switches) + FLAP_WINDOW, now, notify_lang())),
+                       domain=name, now=now)
         return
+    if decision.action == "return":
+        alerts.clear(state, flap_key, now=now)
     signals = [tn("{isp}: blocked", isp=r.name) for r in view.isp_rows if r.state == "blocked"]
 
     def fail(code: str, msg: str, diff=None) -> None:

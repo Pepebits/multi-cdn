@@ -126,7 +126,8 @@ def liveness(state, now: datetime) -> list[str]:
         stale.append("dns")
     if _needs_cf(state) and (state.cf_sync_at is None or now - state.cf_sync_at > CF_MAX):
         stale.append("cloudflare")
-    ok_at = getattr(state, "engine_ok_at", None)
+    # An engine that never completed a cycle (it fails from the start) counts from the start.
+    ok_at = getattr(state, "engine_ok_at", None) or getattr(state, "started_at", None)
     if ok_at is not None and now - ok_at > ENGINE_MAX and _engine_should_run(state):
         stale.append("engine")
     return stale

@@ -52,3 +52,32 @@ def test_settings_validate_and_send(client):
     r = client.post("/ajustes/notificaciones/latido", data={"heartbeat_url": "https://hc-ping.com/abc"}, follow_redirects=True)
     assert "Latido enviado: todo en orden" in r.text and "Funcionando" in r.text
     assert state.secrets.get("heartbeat_url") == "https://hc-ping.com/abc"
+
+
+def test_an_engine_that_never_completed_a_cycle_counts_from_the_start(client):
+    from app.engine import failover
+    state = client.app.state.mc
+    cf = state.creds.add("cloudflare", "CF", "cf-token-123456")
+    state.store.set_credentials("example.com", cf, None)
+    state.reload()
+    state.events.set_setting("auto_switch", 1)
+    assert any(failover.eligible(d) for d in state.inventory.domains.values())
+    state.engine_ok_at = None  # e.g. a damaged row makes every cycle fail from the start
+    state.started_at = NOW - timedelta(minutes=5)
+    assert "engine" not in heartbeat.liveness(state, NOW)
+    state.started_at = NOW - timedelta(minutes=11)
+    assert "engine" in heartbeat.liveness(state, NOW)
+
+
+def test_engine_switched_off_is_not_a_stopped_engine(client):
+    from app.engine import failover
+    state = client.app.state.mc
+    state.events.set_setting("auto_switch", 0)
+    state.started_at = NOW - timedelta(hours=1)
+    asyncio.run(failover.evaluate(state, now=NOW))
+    assert state.engine_ok_at == NOW
+    cf = state.creds.add("cloudflare", "CF", "cf-token-123456")
+    state.store.set_credentials("example.com", cf, None)
+    state.reload()
+    state.events.set_setting("auto_switch", 1)  # just turned on: not stopped for an hour
+    assert "engine" not in heartbeat.liveness(state, NOW + timedelta(minutes=1))

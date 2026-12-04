@@ -491,6 +491,7 @@ def test_healthz_503_when_dns_loop_stopped_not_for_cloudflare_errors(cf_state, m
     tc = TestClient(app_main.app)
     now = datetime.now(UTC)
     cf_state.started_at = now - timedelta(minutes=30)
+    cf_state.engine_ok_at = now
     cf_state.dns_checked_at = now - timedelta(minutes=10)
     cf_state.cf_sync_at = now
     r = tc.get("/healthz")

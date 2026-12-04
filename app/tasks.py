@@ -4,6 +4,7 @@ de bloqueos y lanzar el motor de conmutación. `main.lifespan` las arranca con `
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import os
@@ -283,10 +284,56 @@ def check_block_transitions(state: State, now: datetime | None = None) -> None:
             state.events.add(actor="auto", kind="alert", domain=d.name, summary=summary, code=event_codes.BLOCK_END)
 
 
-async def refresh_dns(state: State) -> None:
+CF_RANGES_KEY = "cf_ranges"
+CF_RANGES_EVERY = timedelta(hours=24)
+CF_RANGES_RETRY = timedelta(hours=1)
+CF_RANGES_ALERT = timedelta(days=3)  # the saved or embedded list still works: only say so if it lasts
+
+
+def _saved_cf_ranges(state: State):
+    raw = state.events.get_value(CF_RANGES_KEY)
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+        nets = dnscheck.parse_ranges(data["ranges"])
+        at = datetime.fromisoformat(data["at"])
+        if sum(isinstance(n, ipaddress.IPv4Network) for n in nets) < dnscheck.MIN_IPV4_RANGES or at.tzinfo is None:
+            return None
+        return nets, at
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+async def ensure_cf_ranges(state: State, now: datetime | None = None, alert: bool = True) -> None:
+    """Cloudflare's IP ranges: the last good list (saved) or the embedded one at once, then a
+    download every 24 h (every hour while it fails). Never leaves the list empty."""
+    now = now or datetime.now(UTC)
     if not state.cf_ranges:
-        with suppress(Exception):
-            state.cf_ranges = await dnscheck.fetch_cloudflare_ranges(state.http)
+        saved = _saved_cf_ranges(state)
+        state.cf_ranges, state.cf_ranges_at = saved if saved else (dnscheck.fallback_ranges(), None)
+    if state.cf_ranges_tried_at is not None:
+        ok = state.cf_ranges_at is not None and state.cf_ranges_at >= state.cf_ranges_tried_at
+        if now - state.cf_ranges_tried_at < (CF_RANGES_EVERY if ok else CF_RANGES_RETRY):
+            return
+    state.cf_ranges_tried_at = now
+    try:
+        nets = await dnscheck.fetch_cloudflare_ranges(state.http)
+    except Exception as exc:
+        log.warning("Cloudflare IP ranges not downloaded (keeping %d known ranges): %s: %s",
+                    len(state.cf_ranges), type(exc).__name__, exc)
+        if alert:
+            alerts.problem(state, "cf_ranges", tn("Cloudflare's IP ranges have not been downloaded for days: the panel "
+                                                  "keeps using the last known list"), after=CF_RANGES_ALERT, now=now)
+        return
+    state.cf_ranges, state.cf_ranges_at = nets, now
+    state.events.set_value(CF_RANGES_KEY, json.dumps({"at": now.isoformat(), "ranges": [str(n) for n in nets]}))
+    if alert:
+        alerts.clear(state, "cf_ranges", now=now)
+
+
+async def refresh_dns(state: State) -> None:
+    await ensure_cf_ranges(state)
     hostnames = [h.name for d in state.inventory.domains.values() for h in d.hostnames]
     state.resolutions = await dnscheck.resolve_all(hostnames, state.cf_ranges, state.inventory.origin_ips)
     apply_cf_live(state)

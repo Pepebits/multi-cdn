@@ -24,7 +24,7 @@
   <div class="card__body stack-gap">
     <p class="card__intro">{{ _m("Each domain with the <strong>reactive</strong> policy switches to Gcore when its Cloudflare IPs are blocked. With the <strong>preventive</strong> policy, also on a mass block and ahead of each LaLiga or LaLiga Hypermotion match. Before switching it checks that Gcore serves each hostname. It returns to Cloudflare after a while without blocks. Both times are set per priority in <a href=\"#tiempos\">Switching times</a>.") }}</p>
   </div>
-  <div class="card__foot actions-end">{{ m.more("automatico-help", _m("At least 15 min between switches; with more than 4 switches in 6 h that domain is paused. A manual switch pauses it for 1 h. The <strong>manual</strong> policy never changes anything. With the feed down it can switch to Gcore for a match, but it does not return until the feed confirms there is no block. In dry run mode switches are only recorded.")) }}
+  <div class="card__foot actions-end">{{ m.more("automatico-help", _m("At least 15 min between switches; after 4 switches in 6 h that domain stays on Gcore until the 6 h have passed (going to Gcore is never held back). A manual switch pauses it for 1 h. The <strong>manual</strong> policy never changes anything. With the feed down it can switch to Gcore for a match, but it does not return until the feed confirms there is no block. In dry run mode switches are only recorded.")) }}
     {% if auto_on %}
     <button class="btn" type="button" data-open="auto-off">{{ m.icon('pause') }} {{ _("Disable for all domains") }}</button>
     {% else %}

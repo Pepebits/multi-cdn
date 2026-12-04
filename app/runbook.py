@@ -51,12 +51,11 @@ def _state():
 
 async def _observe(state) -> None:
     """DNS público y registros reales en Cloudflare, sin lanzar el motor automático."""
-    from .tasks import apply_cf_live, refresh_cloudflare
+    from .tasks import apply_cf_live, ensure_cf_ranges, refresh_cloudflare
     from .signals import dnscheck
 
     await refresh_cloudflare(state, alert=False)  # alerts come only from the panel
-    if not state.cf_ranges:
-        state.cf_ranges = await dnscheck.fetch_cloudflare_ranges(state.http)
+    await ensure_cf_ranges(state, alert=False)
     hosts = [h.name for d in state.inventory.domains.values() for h in d.hostnames]
     state.resolutions = await dnscheck.resolve_all(hosts, state.cf_ranges, state.inventory.origin_ips)
     apply_cf_live(state)

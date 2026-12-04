@@ -76,6 +76,13 @@ def _alert_items(state, now: datetime) -> list[Problem]:
             codes = failover.readiness(state, cfg)
             anchor = "#gcore" if codes == ["not_prepared"] else "#config"
             out.append(Problem(key, "warn", text, since, _domain_href(name, anchor), name))
+        elif key.startswith("flapping:"):
+            name = key.removeprefix("flapping:")
+            out.append(Problem(key, "warn", tr("{domain}: too many switches in 6 h, it stays on Gcore for now",
+                                               domain=name), since, _domain_href(name), name))
+        elif key == "cf_ranges":
+            out.append(Problem(key, "warn", tr("Cloudflare's IP ranges have not been downloaded for days: using the "
+                                               "last known list"), since, None, None))
         elif key == "backup":
             out.append(Problem(key, "error", tr("The daily database backup is failing"), since,
                                "/ajustes/sistema", _settings("System")))
