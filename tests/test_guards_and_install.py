@@ -122,7 +122,8 @@ def test_install_moves_the_panel_values_and_survives_a_dotenv_that_is_not_ours(t
     assert stat.S_IMODE((repo / "config").stat().st_mode) == 0o700
     assert stat.S_IMODE((repo / "config" / "secrets.env").stat().st_mode) == 0o600
     calls = log.read_text()
-    assert "u:10001:rwx" not in calls and "docker compose up -d --build" in calls  # no ACL any more
+    assert "u:10001:rwx" not in calls and "docker compose pull panel" in calls  # no ACL any more
+    assert "docker compose up -d" in calls and "--build" not in calls  # the published image, not a local build
     assert "setfacl -x u:10001 .env" in calls  # the write access of 0.3.1 builds is taken back
 
 
@@ -144,3 +145,28 @@ def test_install_twice_keeps_one_uid_line_and_compose_runs_as_that_user(tmp_path
     assert text.count("MULTICDN_UID=") == 1 and f"MULTICDN_UID={os.getuid()}" in text
     assert text.count("MULTICDN_GID=") == 1
     assert 'user: "${MULTICDN_UID:-10001}:${MULTICDN_GID:-10001}"' in (ROOT / "compose.yaml").read_text()
+
+
+@pytest.mark.skipif(not shutil.which("bash") or not shutil.which("python3"), reason="needs bash and python3")
+@pytest.mark.parametrize("args, pull_fails, expected, rc", [
+    (["--build"], False, "docker compose up -d --build", 0),
+    ([], True, "deploy/install.sh --build", 1),
+])
+def test_install_builds_on_request_and_explains_a_failed_download(tmp_path, args, pull_fails, expected, rc):
+    repo = tmp_path / "repo"
+    (repo / "deploy").mkdir(parents=True)
+    shutil.copy(ROOT / "deploy" / "install.sh", repo / "deploy" / "install.sh")
+    (repo / "app").symlink_to(ROOT / "app")
+    (repo / ".env").write_text("MULTICDN_SECRET_KEY=k\n")
+    bindir, log = tmp_path / "bin", tmp_path / "shims.log"
+    bindir.mkdir()
+    _shim(bindir, "docker", 'case "$*" in "compose pull panel") exit %d;; esac; exit 0' % (1 if pull_fails else 0))
+    for name in ("sudo", "setfacl", "curl"):
+        _shim(bindir, name, "exit 0")
+    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "SHIM_LOG": str(log)}
+    env.pop("MULTICDN_ENV_FILE", None)
+    env.pop("MULTICDN_SECRETS_DIR", None)
+    r = subprocess.run(["bash", str(repo / "deploy" / "install.sh"), *args], cwd=repo, env=env, capture_output=True,
+                       text=True)
+    assert r.returncode == rc, r.stdout + r.stderr
+    assert expected in (log.read_text() if rc == 0 else r.stdout)

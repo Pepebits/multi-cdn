@@ -92,6 +92,11 @@ def _alert_items(state, now: datetime) -> list[Problem]:
             channel = key.removeprefix("notify:").capitalize()
             out.append(Problem(key, "error", tr("Alerts are not being delivered by {channel}", channel=channel), since,
                                "/ajustes/notificaciones", _settings("Notifications")))
+        elif key == "disk":
+            critical = data.get("fp") == "critical"
+            out.append(Problem(key, "error" if critical else "warn",
+                               tr("Almost no free disk space: the database may stop saving") if critical
+                               else tr("Little free disk space on the server"), since, None, None))
         elif key == "cf_ranges":
             out.append(Problem(key, "warn", tr("Cloudflare's IP ranges have not been downloaded for days: using the "
                                                "last known list"), since, None, None))

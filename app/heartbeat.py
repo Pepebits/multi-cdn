@@ -164,6 +164,12 @@ def checks(state, now: datetime | None = None) -> tuple[list[str], list[str]]:
         cf_ok_at = getattr(state, "cf_ok_at", {})
         if any((last := cf_ok_at.get(n, since)) is None or now - last > CF_MAX for n in _needs_cf(state)):
             failures.append(CF_FAILING)
+    from . import disk
+    space = disk.level()
+    if space == "critical":
+        failures.append(disk.CRITICAL_TEXT)
+    elif space == "low":
+        notes.append(disk.LOW_TEXT)
     from .notifier import failing_channels
     for channel in failing_channels(state):  # this ping may be the only alert that gets out
         failures.append(NOT_DELIVERED.get(channel, NOT_DELIVERED_ANY))

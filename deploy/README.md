@@ -481,6 +481,11 @@ update that line yourself.
 cd /var/www/multi-cdn && git pull && deploy/install.sh
 ```
 
+`install.sh` downloads the published image (the one CI tested and scanned) instead of building
+it on the server; `deploy/install.sh --build` builds it from your clone (a fork, local changes).
+To take the image from Docker Hub instead of ghcr.io, set `MULTICDN_IMAGE=pepebits/multi-cdn` in
+`.env`.
+
 **Pin or roll back** a version: set `MULTICDN_VERSION=0.3.5` (any published release) in `.env`
 and run `docker compose up -d`. Without it the panel follows `latest`. A database backup is
 taken daily; before going back across a release that changed the database, restore the backup
@@ -509,6 +514,12 @@ python3 -m app.migrate_secrets .env config/secrets.env   # or move the lines you
 chmod 600 config/secrets.env
 docker compose up -d
 ```
+
+**Disk space.** The panel alerts when the disk that holds `data/` has less than 10 % free, and
+again under 5 % (then the external heartbeat fails too): with a full disk it cannot record
+anything or send alerts. Each update leaves the previous image behind; free the space with
+`docker image prune` (images no container uses) and `docker builder prune` (build cache, if you
+used `--build`).
 
 **Backups.** The panel makes one a day in `data/backups/` and keeps the last 14; take one by
 hand with `docker compose exec panel python -m app.cli backup`. Copy them off the server if you

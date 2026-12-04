@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs or updates the panel on the server with Docker. Run it from the repository root.
-#   deploy/install.sh            first install, or update (after git pull)
+#   deploy/install.sh            first install, or update (after git pull): downloads the published image
+#   deploy/install.sh --build    the same, building the image from this folder (a fork, local changes)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -110,8 +111,19 @@ else
     | cut -d= -f1 | sed 's/^/      line /' || echo "      (none)"
 fi
 
-say "Building and starting"
-docker compose up -d --build
+if [[ ${1:-} == --build ]]; then
+  say "Building the image from this folder and starting"
+  docker compose up -d --build
+else
+  # The published image: the one CI tested and scanned, and nothing to build on the server.
+  say "Downloading the published image and starting"
+  if ! docker compose pull panel; then
+    echo "    Could not download $(setting MULTICDN_IMAGE ghcr.io/pepebits/multi-cdn):$(setting MULTICDN_VERSION latest)."
+    echo "    Check MULTICDN_IMAGE and MULTICDN_VERSION in .env, or build it here: deploy/install.sh --build"
+    exit 1
+  fi
+  docker compose up -d
+fi
 
 say "Waiting for the panel to answer"
 for _ in $(seq 1 30); do

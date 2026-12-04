@@ -1,4 +1,4 @@
-# docker compose up -d --build   (deploy/install.sh prepares data/ and config/ first)
+# deploy/install.sh prepares data/ and config/, then `docker compose pull && docker compose up -d`.
 # El panel queda en 127.0.0.1:8765 del VPS, sin publicar en Internet. Acceso por túnel SSH
 # (ssh -N -L 8765:127.0.0.1:8765 <usuario>@<IP>) o Tailscale (sudo tailscale serve --bg 8765).
 # Needs Docker Compose 2.24 or later (env_file with `path:`).
@@ -6,7 +6,8 @@ services:
   panel:
     # Imagen publicada; `docker compose up -d --build` la construye desde este repo en su lugar.
     # MULTICDN_VERSION (in .env, e.g. 0.3.5) pins a release; going back is changing it and `up -d`.
-    image: ghcr.io/pepebits/multi-cdn:${MULTICDN_VERSION:-latest}
+    # MULTICDN_IMAGE=pepebits/multi-cdn takes the same image from Docker Hub instead of ghcr.io.
+    image: ${MULTICDN_IMAGE:-ghcr.io/pepebits/multi-cdn}:${MULTICDN_VERSION:-latest}
     build: .
     container_name: multicdn-panel
     restart: unless-stopped

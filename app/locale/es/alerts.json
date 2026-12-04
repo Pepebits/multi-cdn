@@ -81,5 +81,11 @@
   "alerts are not being delivered by Telegram": "los avisos no llegan por Telegram",
   "alerts are not being delivered by email": "los avisos no llegan por email",
   "alerts are not being delivered": "los avisos no llegan",
-  "{domain}: its Cloudflare IPs are not in the block feed, the reactive policy would never switch it": "{domain}: sus IPs de Cloudflare no están en el feed de bloqueos, la política reactiva nunca lo cambiaría"
+  "{domain}: its Cloudflare IPs are not in the block feed, the reactive policy would never switch it": "{domain}: sus IPs de Cloudflare no están en el feed de bloqueos, la política reactiva nunca lo cambiaría",
+  "Free disk space is back to normal": "El espacio libre en disco vuelve a ser normal",
+  "Disk almost full: {gb:.1f} GB free ({pct:.0f} %). With a full disk the panel cannot record anything or send alerts. Free space on the server (docker image prune, old backups)": "Disco casi lleno: {gb:.1f} GB libres ({pct:.0f} %). Con el disco lleno el panel no puede registrar nada ni enviar avisos. Libera espacio en el servidor (docker image prune, copias antiguas)",
+  "Almost no free disk space: the database may stop saving": "Casi no queda espacio en disco: la base de datos puede dejar de guardar",
+  "Little free disk space on the server": "Queda poco espacio libre en el disco del servidor",
+  "little free disk space": "poco espacio libre en disco",
+  "almost no free disk space: the database may stop saving": "casi sin espacio en disco: la base de datos puede dejar de guardar"
 }

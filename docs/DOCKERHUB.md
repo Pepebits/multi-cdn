@@ -31,4 +31,5 @@ changes. Full deployment guide, origin firewall and Caddy snippets:
 
 Image: Alpine, non-root (uid 10001), works with a read-only root filesystem; data in
 `/app/data`. Multi-arch (amd64, arm64), with SBOM and build provenance. Also published
-as `ghcr.io/pepebits/multi-cdn`.
+as `ghcr.io/pepebits/multi-cdn`, the default of the repo's `compose.yaml`: set
+`MULTICDN_IMAGE=pepebits/multi-cdn` in `.env` to take it from Docker Hub.
