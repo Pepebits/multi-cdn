@@ -16,8 +16,8 @@ from ..engine.failover import SwitchFailed
 from ..gcore_setup import RENEW_BEFORE, Job, prepare_domain
 from ..i18n import N_, tn, tr
 from ..providers import cloudflare as cf
-from ..providers import gcore
-from ..providers.cloudflare import OriginExposureError, plan_to_gcore
+from ..providers import backups, gcore
+from ..providers.cloudflare import OriginExposureError, plan_to_backup
 from ..signals import calendar as match_calendar
 from ..state import State
 from ..tasks import (
@@ -177,7 +177,7 @@ def domain_timeline_view(s: State, name: str, days: int = TIMELINE_DAYS, now: da
                                feed=s.feed, ips=s.engine.get(name).cf_ips,
                                matches=s.calendar.matches if s.calendar else (),
                                match_length=match_calendar.MATCH_LENGTH)
-    gcore = [p for p in tl["periods"] if p.kind == "gcore"]
+    gcore = [p for p in tl["periods"] if backups.is_backup(p.kind)]
     return tl | {"days": days, "lanes": charts.domain_lanes(tl), "fmt_duration": stats.fmt_duration,
                  "gcore_count": len(gcore), "blocked_count": sum(p.kind == "blocked" for p in tl["periods"]),
                  "match_count": sum(p.kind == "match" for p in tl["periods"]),
@@ -194,7 +194,7 @@ async def hostname_quitar(request: Request, name: str, host: str):
         raise HTTPException(404)
     if len(domain.hostnames) == 1:
         return _back(url, error=tr("It is the last hostname: delete the whole domain if you no longer want to monitor it"))
-    if ((r := s.resolutions.get(host)) and r.provider == "gcore") or (s.cf_live.get(host) or {}).get("to_backup"):
+    if ((r := s.resolutions.get(host)) and backups.is_backup(r.provider)) or (s.cf_live.get(host) or {}).get("to_backup"):
         # Removed while on Gcore, nothing would ever bring it back to Cloudflare.
         return _back(url, error=tr("{host} is served by Gcore now: switch it back to Cloudflare before removing it", host=host))
     s.store.delete_hostname(host)
@@ -370,7 +370,7 @@ async def _delete_domain(request, s, name, domain, back, dns_action, delete_gcor
             elif dns_action == "gcore" and provider != "gcore" and h.failover:
                 if not h.gcore_target:
                     raise ValueError(tn("{hostname} has no Gcore target", hostname=h.name))
-                changes.append((h, plan_to_gcore(h.name, h.gcore_target), provider))
+                changes.append((h, plan_to_backup(h.name, h.gcore_target), provider))
         for h, change, provider in changes:
             await client.apply(domain.zone_id, h.cloudflare_record_id, change)
             diff.append([h.name, failover.dns_before(provider), change.describe()])

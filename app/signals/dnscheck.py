@@ -11,9 +11,10 @@ import dns.exception
 import dns.resolver
 import httpx
 
+from ..providers import backups
+
 CLOUDFLARE_IPV4_URL = "https://www.cloudflare.com/ips-v4"
 CLOUDFLARE_IPV6_URL = "https://www.cloudflare.com/ips-v6"
-GCORE_SUFFIXES = (".gcorecdn.com.", ".gcdn.co.", ".gcorelabs.net.")  # cuentas actuales: cl-xxxx.gcorecdn.com
 PUBLIC_RESOLVERS = ["1.1.1.1", "8.8.8.8"]
 # Cloudflare's published ranges as of 2026-12-04. Used until the first good download (and kept
 # while downloads fail): without any list every proxied hostname reads as "other" and the engine
@@ -33,7 +34,7 @@ class Resolution:
     hostname: str
     ips: tuple[str, ...]
     cname: str | None
-    provider: str  # cloudflare | gcore | origin | other | unresolved
+    provider: str  # cloudflare | a backup key (providers.backups) | origin | other | unresolved
     error: str | None = None
 
 
@@ -62,8 +63,8 @@ def classify(ips: tuple[str, ...], cname: str | None, cf_ranges, origin_ips: set
         return "unresolved"
     if origin_ips & set(ips):
         return "origin"
-    if cname and cname.endswith(GCORE_SUFFIXES):
-        return "gcore"
+    if backup := backups.by_target(cname):
+        return backup
     if cf_ranges and all(any(ipaddress.ip_address(ip) in net for net in cf_ranges) for ip in ips):
         return "cloudflare"
     return "other"

@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .i18n import format_when, notify_lang, tn
+from .providers import backups
 
 MAX_AGE = timedelta(hours=48)   # el temporizador va cada 24 h
 WHILE_ON_BACKUP = timedelta(hours=1)  # con tráfico por Gcore, rangos de como mucho 1 h
@@ -97,7 +98,7 @@ def check(state, now: datetime | None = None) -> None:
     status = read()
     if status is None:
         return  # el script no está instalado (p. ej. en local): nada que vigilar
-    serving_backup = any(r.provider == "gcore" for r in state.resolutions.values())
+    serving_backup = any(backups.is_backup(r.provider) for r in state.resolutions.values())
     if serving_backup and (status.last_ok is None or now - status.last_ok > REFRESH_AFTER) \
             and not (data_dir() / "firewall-refresh-request").exists():
         request_refresh()

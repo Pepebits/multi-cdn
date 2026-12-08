@@ -11,6 +11,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from .i18n import N_, format_when, tr
+from .providers import backups
 
 W = 960
 LEFT, RIGHT, TOP, BOTTOM = 52, 12, 14, 30
@@ -181,7 +182,7 @@ def domain_lanes(tl: dict) -> dict:
     for seg in tl["segments"]:
         x0, w = span(seg.start, seg.end)
         served.append({"x": x0, "w": w, "kind": seg.kind,
-                       "tip": f"{tr(CDN_KIND_LABEL[seg.kind])}: {when(seg.start, seg.end)}"})
+                       "tip": f"{tr(CDN_KIND_LABEL.get(seg.kind) or backups.label(seg.kind))}: {when(seg.start, seg.end)}"})
     blocks, matches = [], []
     for p in tl["periods"]:
         if p.kind == "blocked":

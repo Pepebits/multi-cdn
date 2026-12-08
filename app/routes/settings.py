@@ -18,7 +18,7 @@ from ..gcore_usage import refresh_usage
 from ..i18n import N_, tn, tr, trn
 from ..inventory_store import origin_key
 from ..providers import cloudflare as cf
-from ..providers import gcore
+from ..providers import backups, gcore
 from ..secrets_store import CREDENTIALS
 from ..state import State
 from ..tasks import (
@@ -236,7 +236,7 @@ def hostnames_on_backup(s: State, server_id: str) -> list[str]:
     """Hostnames of this server that are on Gcore now (public DNS or the live Cloudflare record):
     returning them to Cloudflare needs the origin IP."""
     return sorted(h.name for d in s.inventory.domains.values() for h in d.hostnames
-                  if h.server == server_id and (((r := s.resolutions.get(h.name)) and r.provider == "gcore")
+                  if h.server == server_id and (((r := s.resolutions.get(h.name)) and backups.is_backup(r.provider))
                                                 or (s.cf_live.get(h.name) or {}).get("to_backup")))
 
 
@@ -481,7 +481,7 @@ async def ajustes_cambio(request: Request):
     s = _state(request)
     eligible = [n for n, d in s.inventory.domains.items() if failover.eligible(d)]
     on_gcore = {n for n, d in s.inventory.domains.items()
-                if any((r := s.resolutions.get(h.name)) and r.provider == "gcore" for h in d.hostnames)}
+                if any((r := s.resolutions.get(h.name)) and backups.is_backup(r.provider) for h in d.hostnames)}
     return _settings_page(
         request, "cambio", "ajustes_cambio.html", dry_run_env=s.dry_run_env, auto_on=failover.auto_enabled(s),
         auto_count=len(eligible), auto_on_gcore=len(on_gcore & set(eligible)),

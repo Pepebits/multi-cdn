@@ -13,7 +13,7 @@ from .. import i18n
 from ..engine import failover
 from ..gcore_usage import human as human_bytes
 from ..i18n import N_, tr
-from ..providers import gcore
+from ..providers import backups, gcore
 from ..signals import calendar as match_calendar
 from ..signals import hayahora
 from ..state import State
@@ -130,7 +130,7 @@ async def estadisticas(request: Request, dias: int = 7):
                              "match": match})
         rows.append({
             "name": name,
-            "segments": [(g.start, g.end, g.kind, f"{tr(CDN_LABEL[g.kind])}: {i18n.format_when(g.start)} – {i18n.format_when(g.end)} "
+            "segments": [(g.start, g.end, g.kind, f"{tr(CDN_LABEL.get(g.kind) or backups.label(g.kind))}: {i18n.format_when(g.start)} – {i18n.format_when(g.end)} "
                                                   f"({stats.fmt_duration(g.end - g.start)})") for g in segs],
             "blocks": [(max(iv.start, start), iv.end or now,
                         tr("Blocked IPs: {start} – {end} · up to {n} ISPs", start=i18n.format_when(iv.start),

@@ -30,8 +30,8 @@ from datetime import UTC, datetime, timedelta
 import httpx
 
 from ..providers import cloudflare as cf
-from ..providers import gcore
-from ..providers.cloudflare import OriginExposureError, plan_to_gcore
+from ..providers import backups, gcore
+from ..providers.cloudflare import OriginExposureError, plan_to_backup
 from .. import alerts
 from ..i18n import N_, format_when, notify_lang, tn, tnn, tr
 from ..signals.hayahora import ISPS
@@ -277,7 +277,7 @@ async def switch_to_gcore(state, name: str) -> tuple[list, bool]:
             before = state.resolutions.get(h.name)
             if before and before.provider == "gcore" and not client.dry_run:
                 continue
-            change = plan_to_gcore(h.name, h.gcore_target)
+            change = plan_to_backup(h.name, h.gcore_target)
             await client.apply(domain.zone_id, h.cloudflare_record_id, change)
             diff.append([h.name, dns_before(before.provider) if before else tn("unknown"),
                          change.describe()])
@@ -303,7 +303,7 @@ async def return_to_cloudflare(state, name: str, *, force_all: bool = False,
                 continue
             current = state.resolutions.get(h.name)
             provider = current.provider if current else "unresolved"
-            moved = provider == "gcore" or bool((cf_live.get(h.name) or {}).get("to_backup"))
+            moved = backups.is_backup(provider) or bool((cf_live.get(h.name) or {}).get("to_backup"))
             exposed = provider == "origin" and not only_switchable
             if not ((force_all and h.failover) or moved or exposed):
                 continue
@@ -447,7 +447,7 @@ def _fmt(t: datetime, now: datetime | None = None, lang: str | None = None) -> s
 def _on_backup(view, st, dry_run: bool) -> bool:
     if dry_run and st.sim_backup is not None:
         return st.sim_backup
-    return any(h.provider == "gcore" for h in view.hosts if h.failover)
+    return any(backups.is_backup(h.provider) for h in view.hosts if h.failover)
 
 
 @dataclass
@@ -478,7 +478,7 @@ def decide(view, cfg, st: DomainState, *, dry_run: bool, mass: int, now: datetim
     elif st.clear_since is None:
         st.clear_since = now
     hosts = [h for h in view.hosts if h.failover]
-    on_backup = any(h.provider == "gcore" for h in hosts)
+    on_backup = any(backups.is_backup(h.provider) for h in hosts)
     on_cf = any(h.provider == "cloudflare" for h in hosts)
     if dry_run and st.sim_backup is not None:  # cambios simulados: el DNS real no se movió
         on_backup, on_cf = st.sim_backup, not st.sim_backup
@@ -600,7 +600,7 @@ async def _act(state, view, cfg, st: DomainState, decision: Decision, now: datet
         except SwitchFailed as exc:
             return fail("switch_failed", tn("Automatic switch to Gcore failed: {error}", error=exc), exc.diff)
         st.sim_backup = True if simulated else None
-        transition, summary = "CF → GCORE", tn("Automatic switch to Gcore: {reasons}", reasons="; ".join(decision.reasons))
+        transition, summary = backups.transition_between("cloudflare", "gcore"), tn("Automatic switch to Gcore: {reasons}", reasons="; ".join(decision.reasons))
     else:
         try:
             diff, simulated = await return_to_cloudflare(state, name, force_all=state.dry_run and st.sim_backup is True,
@@ -608,7 +608,7 @@ async def _act(state, view, cfg, st: DomainState, decision: Decision, now: datet
         except SwitchFailed as exc:
             return fail("return_failed", tn("Automatic return to Cloudflare failed: {error}", error=exc), exc.diff)
         st.sim_backup = False if simulated else None
-        transition, summary = "GCORE → CF", tn("Automatic return to Cloudflare: {reasons}", reasons="; ".join(decision.reasons))
+        transition, summary = backups.transition_between("gcore", "cloudflare"), tn("Automatic return to Cloudflare: {reasons}", reasons="; ".join(decision.reasons))
     st.switches.append(now)
     st.last_error = st.error_code = None
     state.events.add(actor="auto", kind="switch", domain=name, transition=transition, summary=summary,
@@ -653,7 +653,7 @@ def describe(state, name: str, now: datetime | None = None) -> dict:
                       when=format_when(nxt.kickoff, now=now))
     else:
         text = tr("Active: switches to Gcore if its Cloudflare IPs get blocked")
-    on_backup = any((r := state.resolutions.get(h.name)) and r.provider == "gcore" for h in cfg.hostnames if h.failover)
+    on_backup = any((r := state.resolutions.get(h.name)) and backups.is_backup(r.provider) for h in cfg.hostnames if h.failover)
     if state.dry_run and st.sim_backup is not None:
         on_backup = st.sim_backup
     match = calendar.active(now, match_lead(state, cfg.priority)) if calendar and cfg.policy == "preventive" else None
@@ -673,7 +673,6 @@ def describe(state, name: str, now: datetime | None = None) -> dict:
     return {"tone": "ok", "text": text, "resumable": False, "action": None}
 
 
-CDN_NAME = {"gcore": "Gcore", "cloudflare": "Cloudflare"}
 PROPAGATION_WINDOW = timedelta(minutes=30)
 UPCOMING_WINDOW = timedelta(hours=6)
 
@@ -689,18 +688,18 @@ def change_indicator(state, name: str, now: datetime | None = None) -> dict | No
     cfg = state.inventory.domains[name]
     hosts = [h for h in cfg.hostnames if h.failover]
     last = next((e for e in state.events.list(domain=name, limit=30) if e.is_real_switch), None)
-    if last and now - last.ts < PROPAGATION_WINDOW and last.transition in ("CF → GCORE", "GCORE → CF"):
-        target = "gcore" if last.transition.endswith("GCORE") else "cloudflare"
+    target = backups.transition_target(last.transition) if last else None
+    if last and now - last.ts < PROPAGATION_WINDOW and target:
         waiting = [h.name for h in hosts if (r := state.resolutions.get(h.name)) is None or r.provider != target]
         if waiting:
             return {"kind": "propagating", "target": target,
-                    "text": tr("Switching to {cdn}… propagating DNS", cdn=CDN_NAME[target])}
+                    "text": tr("Switching to {cdn}… propagating DNS", cdn=backups.label(target))}
     if not auto_enabled(state) or not eligible(cfg):
         return None
     st = state.engine.get(name)
     if st.held(now):
         return None
-    on_backup = any((r := state.resolutions.get(h.name)) and r.provider == "gcore" for h in hosts)
+    on_backup = any((r := state.resolutions.get(h.name)) and backups.is_backup(r.provider) for h in hosts)
     if state.dry_run and st.sim_backup is not None:
         on_backup = st.sim_backup
     calendar = getattr(state, "calendar", None)
