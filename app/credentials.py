@@ -116,8 +116,13 @@ class CredentialStore:
         return [self._row(r) for r in self.conn.execute(sql + " ORDER BY provider, label", args)]
 
     def usage(self, cred_id: int) -> list[str]:
+        backups = self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='domain_backups'").fetchone()
+        if not backups:  # the inventory has not been opened yet (it creates the table)
+            return [r[0] for r in self.conn.execute(
+                "SELECT name FROM domains WHERE cloudflare_credential=? ORDER BY name", (cred_id,))]
         return [r[0] for r in self.conn.execute(
-            "SELECT name FROM domains WHERE cloudflare_credential=? OR gcore_credential=? ORDER BY name", (cred_id, cred_id))]
+            "SELECT name FROM domains WHERE cloudflare_credential=?"
+            " OR name IN (SELECT domain FROM domain_backups WHERE credential=?) ORDER BY name", (cred_id, cred_id))]
 
     def delete(self, cred_id: int) -> None:
         used = self.usage(cred_id)
