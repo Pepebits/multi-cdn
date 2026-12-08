@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-08
+
+### Changed
+- **sentry-sdk 3.** Error reporting keeps the same private defaults (no local variables, user
+  data, cookies, headers or bodies), and performance traces, when
+  `MULTICDN_SENTRY_TRACES_SAMPLE_RATE` is set, are scrubbed of IPs, emails and tokens like
+  errors are. If you send errors to GlitchTip or Sentry, use the test button in Settings →
+  System after updating.
+- Dependencies updated (cryptography 51, FastAPI, uvicorn).
+
+### CI
+- `astral-sh/setup-uv` v10.
+
 ## [0.4.0] - 2026-12-04
 
 ### Changed
