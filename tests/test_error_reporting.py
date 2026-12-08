@@ -19,7 +19,7 @@ def test_on_with_dsn_uses_private_defaults(monkeypatch):
         opts = sentry_sdk.get_client().options
         assert opts["data_collection"]["user_info"] is False
         assert opts["data_collection"]["stack_frame_variables"] is False
-        assert opts["include_local_variables"] is False
+        assert opts["before_send_span"] is er.before_send   # traces are scrubbed too
         assert opts["max_request_body_size"] == "never"
         assert opts["server_name"] == "multi-cdn"
         assert opts["traces_sample_rate"] is None

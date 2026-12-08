@@ -212,14 +212,13 @@ def _init(sentry_sdk, LoggingIntegration, dsn: str, traces: float, component: st
             "url_query_params": {"mode": "off"},
             "stack_frame_variables": False,
         },
-        include_local_variables=False,
         max_request_body_size="never",
         auto_session_tracking=False,      # GlitchTip ignores sessions; avoid the noise
         traces_sample_rate=traces or None,
         # log.error()/log.exception() become events; INFO lines become breadcrumbs.
         integrations=[LoggingIntegration(level=logging.INFO, event_level=logging.ERROR)],
         before_send=before_send,
-        before_send_transaction=before_send,
+        before_send_span=before_send,     # spans (traces) are scrubbed too
         before_breadcrumb=before_breadcrumb,
     )
     sentry_sdk.set_tag("component", component)

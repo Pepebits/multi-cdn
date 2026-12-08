@@ -541,7 +541,7 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.9" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "segno", specifier = ">=1.6.6" },
-    { name = "sentry-sdk", specifier = ">=2.75" },
+    { name = "sentry-sdk", specifier = ">=3.0.2" },
     { name = "uvicorn", specifier = ">=0.30" },
 ]
 
