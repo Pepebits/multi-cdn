@@ -142,5 +142,6 @@
   "{n} session closed from the terminal": "{n} sesión cerrada desde la terminal",
   "{n} session closed.": "{n} sesión cerrada.",
   "{n} sessions closed from the terminal": "{n} sesiones cerradas desde la terminal",
-  "{n} sessions closed.": "{n} sesiones cerradas."
+  "{n} sessions closed.": "{n} sesiones cerradas.",
+  "unknown backup CDN: {name}": "CDN de respaldo desconocido: {name}"
 }

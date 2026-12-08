@@ -126,3 +126,8 @@ def test_raw_tables_hold_no_origin_ip(secrets, inv):
     inv.set_gcore("example.com", 10, 20, None, "cl-x.gcorecdn.com", ["example.com"])
     dump = "\n".join(secrets.conn.iterdump())
     assert "192.0.2.10" not in dump
+
+
+def test_targets_only_for_known_backups():
+    with pytest.raises(ValueError):
+        Hostname(name="a.example.com", server="vps", targets={"nope": "x.example.net"})

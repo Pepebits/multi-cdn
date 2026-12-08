@@ -6,7 +6,7 @@ import ipaddress
 import os
 import re
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 import yaml
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
@@ -73,7 +73,7 @@ class Hostname(BaseModel):
     name: str
     server: str
     # backup CDN key -> the CNAME target this hostname points to on that CDN (its edge)
-    targets: dict[Backup, str] = Field(default_factory=dict)
+    targets: dict[str, str] = Field(default_factory=dict)
     cloudflare_record_id: str | None = None
     origin_kind: str | None = None      # ip | tunnel | cname (según la API de Cloudflare)
     tunnel_target: str | None = None    # <uuid>.cfargotunnel.com, para restaurar el túnel
@@ -91,6 +91,14 @@ class Hostname(BaseModel):
             if target := data.pop("gcore_target", None):
                 data["targets"] = {"gcore": target, **(data.get("targets") or {})}
         return data
+
+    @field_validator("targets")
+    @classmethod
+    def _known_backups(cls, value: dict[str, str]) -> dict[str, str]:
+        unknown = set(value) - set(get_args(Backup))
+        if unknown:
+            raise ValueError(tr("unknown backup CDN: {name}", name=", ".join(sorted(unknown))))
+        return value
 
     @property
     def gcore_target(self) -> str | None:

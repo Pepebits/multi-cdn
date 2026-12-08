@@ -213,7 +213,7 @@ class InventoryStore:
             (domain, provider, domain, credential))
 
     def set_backup(self, domain: str, provider: str, *, resource_id, ssl_id, cert_not_after: str | None,
-                   target: str | None = None, hostnames: list[str] = ()) -> None:
+                   target: str | None = None, hostnames: list[str] | tuple[str, ...] = ()) -> None:
         """A backup CDN prepared for a domain: its resource, certificate and (for these hostnames)
         the target to point them to."""
         with self.conn:
@@ -258,8 +258,8 @@ class InventoryStore:
             raise ValueError(tr("{host} does not belong to {domain}", host=hostname, domain=domain))
         if not self.conn.execute("SELECT 1 FROM servers WHERE id = ?", (server,)).fetchone():
             raise ValueError(tr("unknown server: {server}", server=server))
-        targets = {"gcore": gcore_target, **(targets or {})}
-        targets = {p: normalize_hostname(t) if t else None for p, t in targets.items()}
+        wanted: dict[str, str | None] = {"gcore": gcore_target, **(targets or {})}
+        normalized = {p: normalize_hostname(t) if t else None for p, t in wanted.items()}
         with self.conn:
             self.conn.execute(
                 "INSERT INTO hostnames (name, domain, server, backups, cloudflare_record_id)"
@@ -267,7 +267,7 @@ class InventoryStore:
                 " cloudflare_record_id=COALESCE(excluded.cloudflare_record_id, hostnames.cloudflare_record_id)",
                 (hostname, domain, server, cloudflare_record_id),
             )
-            for provider, target in targets.items():
+            for provider, target in normalized.items():
                 self._set_target(hostname, provider, target)
 
     def set_cloudflare_record(self, hostname: str, record_id: str, origin_kind: str, tunnel_target: str | None,
