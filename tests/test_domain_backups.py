@@ -1,11 +1,15 @@
 """Backup CDNs per domain (domain_backups) and their targets per hostname (hostname_backups)."""
 
+import sqlite3
+
 import pytest
 import yaml
 
+from app import inventory_store
 from app.config import Domain, Hostname, Inventory
 from app.credentials import CredentialStore
 from app.inventory_store import InventoryStore
+from app.providers import backups
 from app.secrets_store import SecretStore
 
 
@@ -74,7 +78,8 @@ def test_credentials_and_preparation(inv):
     assert d.gcore_credential is None and d.gcore_resource_id == 10
 
 
-def test_backups_keep_their_order(inv):
+def test_backups_keep_their_order(inv, monkeypatch):
+    monkeypatch.setitem(backups.BACKUPS, "fastly", backups.BackupCDN("fastly", "Fastly", (".fastly.net",), "x"))
     inv.set_backup("example.com", "gcore", resource_id=1, ssl_id=None, cert_not_after=None)
     inv.set_backup("example.com", "fastly", resource_id="svc-abc", ssl_id=None, cert_not_after=None,
                    target="t.sni.global.fastly.net", hostnames=["www.example.com"])
@@ -131,3 +136,42 @@ def test_raw_tables_hold_no_origin_ip(secrets, inv):
 def test_targets_only_for_known_backups():
     with pytest.raises(ValueError):
         Hostname(name="a.example.com", server="vps", targets={"nope": "x.example.net"})
+
+
+def test_preparation_saved_even_if_a_hostname_was_removed_meanwhile(inv):
+    # A preparation takes minutes (certbot, uploads): a hostname deleted in the meantime is skipped.
+    inv.delete_hostname("www.example.com")
+    inv.set_gcore("example.com", 10, 20, None, "cl-x.gcorecdn.com", ["example.com", "www.example.com"])
+    d = inv.load().domains["example.com"]
+    assert d.gcore_resource_id == 10 and d.hostnames[0].gcore_target == "cl-x.gcorecdn.com"
+    inv.delete_domain("example.com")
+    inv.set_gcore("example.com", 11, 21, None, "cl-x.gcorecdn.com", ["example.com"])  # nor a deleted domain
+    inv.set_credentials("example.com", 1, 2)
+    assert "example.com" not in inv.load().domains
+
+
+def test_migration_is_all_or_nothing(secrets, monkeypatch):
+    _legacy_db(secrets)
+    monkeypatch.setattr(inventory_store, "BACKUP_SCHEMA", (*inventory_store.BACKUP_SCHEMA, "CREATE TABLE broken ("))
+    with pytest.raises(sqlite3.OperationalError):
+        InventoryStore(secrets)  # stopped half-way: nothing is left behind ...
+    assert not secrets.conn.execute("SELECT 1 FROM sqlite_master WHERE name='domain_backups'").fetchone()
+    monkeypatch.undo()
+    d = InventoryStore(secrets).load().domains["example.com"]  # ... and the next start copies everything
+    assert d.gcore_resource_id == 777 and d.hostnames[0].gcore_target == "cl-1.gcorecdn.com"
+
+
+def test_legacy_columns_follow_gcore_changes(secrets, inv):
+    # So a rollback to 0.4.x reads the current Gcore resource, certificate, credential and targets.
+    inv.set_credentials("example.com", 1, 2)
+    inv.set_gcore("example.com", 10, 20, "2027-01-01T00:00:00+00:00", "cl-x.gcorecdn.com", ["example.com"])
+    row = secrets.conn.execute("SELECT gcore_credential, gcore_resource_id, gcore_ssl_id, cert_not_after FROM domains"
+                               " WHERE name='example.com'").fetchone()
+    assert row == (2, 10, 20, "2027-01-01T00:00:00+00:00")
+    assert secrets.conn.execute("SELECT gcore_target FROM hostnames WHERE name='example.com'").fetchone() == (
+        "cl-x.gcorecdn.com",)
+
+
+def test_unknown_backup_rows_are_refused():
+    with pytest.raises(ValueError):
+        Domain(hostnames=[], backups=[{"provider": "nope"}])

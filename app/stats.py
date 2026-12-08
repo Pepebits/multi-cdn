@@ -153,8 +153,8 @@ def _kind(dns_text: str) -> str | None:
     target = text.removeprefix("cname → ").split(" · ")[0].strip()
     if backup := backups.by_target(target):
         return backup
-    for b in backups.BACKUPS.values():
-        if b.label.casefold() in text or any(s.strip(".").split(".")[0] in text for s in b.cname_suffixes):
+    for b in backups.BACKUPS.values():  # the old «CNAME → Gcore» label
+        if b.label.casefold() in text:
             return b.key
     return None
 

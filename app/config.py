@@ -6,18 +6,18 @@ import ipaddress
 import os
 import re
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import Any, Literal
 
 import yaml
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 
 from .i18n import tr
+from .providers import backups as backup_cdns
 
 _ENV_REF = re.compile(r"\$\{([A-Z0-9_]+)\}")
 
 Policy = Literal["preventive", "reactive", "manual"]
 Priority = Literal["critical", "medium", "low"]
-Backup = Literal["gcore", "fastly"]
 
 
 def _expand(value: Any) -> Any:
@@ -95,7 +95,7 @@ class Hostname(BaseModel):
     @field_validator("targets")
     @classmethod
     def _known_backups(cls, value: dict[str, str]) -> dict[str, str]:
-        unknown = set(value) - set(get_args(Backup))
+        unknown = set(value) - set(backup_cdns.BACKUPS)
         if unknown:
             raise ValueError(tr("unknown backup CDN: {name}", name=", ".join(sorted(unknown))))
         return value
@@ -107,11 +107,18 @@ class Hostname(BaseModel):
 
 class DomainBackup(BaseModel):
     """One backup CDN prepared (or being prepared) for a domain."""
-    provider: Backup
+    provider: str  # a key of providers.backups.BACKUPS
     credential: int | None = None       # provider_credentials id
     resource_id: str | None = None      # the CDN's own id for the domain's resource / service
     ssl_id: str | None = None           # the certificate uploaded to it
     cert_not_after: str | None = None   # ISO, end of validity of that certificate
+
+    @field_validator("provider")
+    @classmethod
+    def _known_backup(cls, value: str) -> str:
+        if value not in backup_cdns.BACKUPS:
+            raise ValueError(tr("unknown backup CDN: {name}", name=value))
+        return value
 
 
 _LEGACY_BACKUP = {"gcore_credential": "credential", "gcore_resource_id": "resource_id", "gcore_ssl_id": "ssl_id",

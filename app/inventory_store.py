@@ -25,21 +25,22 @@ CREATE TABLE IF NOT EXISTS domains (
     policy TEXT NOT NULL,
     priority TEXT NOT NULL,
     cloudflare_credential INTEGER,
-    gcore_credential INTEGER              -- unused since domain_backups (kept so an older version still opens it)
+    gcore_credential INTEGER              -- legacy: mirrors domain_backups (gcore) so 0.4.x can still run on it
 );
 CREATE TABLE IF NOT EXISTS hostnames (
     name TEXT PRIMARY KEY,
     domain TEXT NOT NULL REFERENCES domains(name) ON DELETE CASCADE,
     server TEXT NOT NULL,
     backups TEXT NOT NULL,                -- unused since hostname_backups
-    gcore_target TEXT,                    -- unused since hostname_backups
+    gcore_target TEXT,                    -- legacy: mirrors hostname_backups (gcore)
     cloudflare_record_id TEXT
 );
 """
 
 # One row per backup CDN of a domain (position = the order they are tried) and per hostname.
-BACKUP_SCHEMA = """
-CREATE TABLE IF NOT EXISTS domain_backups (
+# Created and filled in one transaction (see _migrate_backups): run statement by statement.
+BACKUP_SCHEMA = ("""
+CREATE TABLE domain_backups (
     domain TEXT NOT NULL REFERENCES domains(name) ON DELETE CASCADE ON UPDATE CASCADE,
     provider TEXT NOT NULL,
     position INTEGER NOT NULL DEFAULT 0,
@@ -48,14 +49,13 @@ CREATE TABLE IF NOT EXISTS domain_backups (
     ssl_id TEXT,
     cert_not_after TEXT,
     PRIMARY KEY (domain, provider)
-);
-CREATE TABLE IF NOT EXISTS hostname_backups (
+)""", """
+CREATE TABLE hostname_backups (
     hostname TEXT NOT NULL REFERENCES hostnames(name) ON DELETE CASCADE ON UPDATE CASCADE,
     provider TEXT NOT NULL,
     target TEXT NOT NULL,
     PRIMARY KEY (hostname, provider)
-);
-"""
+)""")
 
 _LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 
@@ -89,11 +89,22 @@ class InventoryStore:
                                  ("hostnames", "failover", "INTEGER NOT NULL DEFAULT 1")):
             if col not in {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}:
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
-        tables = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        self.conn.executescript(BACKUP_SCHEMA)
-        if "domain_backups" not in tables:
-            # Before several backups: Gcore's credential, resource and certificate on the domain row,
-            # its target on the hostname row. Copied once; the old columns are left as they were.
+        self.conn.commit()
+        self._migrate_backups()
+        self.secrets = secrets
+
+    def _migrate_backups(self) -> None:
+        """Before several backups, Gcore's credential, resource and certificate were on the domain
+        row and its target on the hostname row. The new tables are created and filled in one
+        transaction: a process stopped half-way leaves neither, and the next start does it again.
+        BEGIN IMMEDIATE also keeps a second process (the CLI) from copying at the same time."""
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            if self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='domain_backups'").fetchone():
+                self.conn.rollback()
+                return
+            for statement in BACKUP_SCHEMA:
+                self.conn.execute(statement)
             self.conn.execute(
                 "INSERT INTO domain_backups (domain, provider, position, credential, resource_id, ssl_id, cert_not_after)"
                 " SELECT name, 'gcore', 0, gcore_credential, CAST(gcore_resource_id AS TEXT), CAST(gcore_ssl_id AS TEXT),"
@@ -101,8 +112,10 @@ class InventoryStore:
             self.conn.execute(
                 "INSERT INTO hostname_backups (hostname, provider, target) SELECT name, 'gcore', gcore_target"
                 " FROM hostnames WHERE gcore_target IS NOT NULL AND gcore_target != ''")
+        except BaseException:
+            self.conn.rollback()
+            raise
         self.conn.commit()
-        self.secrets = secrets
 
     # ---------- lectura ----------
     def is_empty(self) -> bool:
@@ -203,35 +216,48 @@ class InventoryStore:
             self._set_backup_credential(name, "gcore", gcore)
 
     def _set_backup_credential(self, domain: str, provider: str, credential: int | None) -> None:
+        if provider == "gcore":
+            self.conn.execute("UPDATE domains SET gcore_credential=? WHERE name=?", (credential, domain))  # legacy
         if credential is None and not self.conn.execute(
                 "SELECT 1 FROM domain_backups WHERE domain=? AND provider=?", (domain, provider)).fetchone():
             return  # nothing to clear: no row is created for a backup the domain does not use
+        # A domain deleted meanwhile is skipped, as the UPDATE it replaces did.
         self.conn.execute(
-            "INSERT INTO domain_backups (domain, provider, position, credential) VALUES (?, ?,"
-            " (SELECT COUNT(*) FROM domain_backups WHERE domain = ?), ?)"
+            "INSERT INTO domain_backups (domain, provider, position, credential)"
+            " SELECT ?, ?, (SELECT COUNT(*) FROM domain_backups WHERE domain = ?), ?"
+            " WHERE EXISTS (SELECT 1 FROM domains WHERE name = ?)"
             " ON CONFLICT(domain, provider) DO UPDATE SET credential=excluded.credential",
-            (domain, provider, domain, credential))
+            (domain, provider, domain, credential, domain))
 
     def set_backup(self, domain: str, provider: str, *, resource_id, ssl_id, cert_not_after: str | None,
                    target: str | None = None, hostnames: list[str] | tuple[str, ...] = ()) -> None:
         """A backup CDN prepared for a domain: its resource, certificate and (for these hostnames)
         the target to point them to."""
         with self.conn:
+            # A domain or hostname removed while the preparation ran (minutes) is skipped, not an
+            # error: what the CDN already has must still be recorded for the rest.
             self.conn.execute(
                 "INSERT INTO domain_backups (domain, provider, position, resource_id, ssl_id, cert_not_after)"
-                " VALUES (?, ?, (SELECT COUNT(*) FROM domain_backups WHERE domain = ?), ?, ?, ?)"
+                " SELECT ?, ?, (SELECT COUNT(*) FROM domain_backups WHERE domain = ?), ?, ?, ?"
+                " WHERE EXISTS (SELECT 1 FROM domains WHERE name = ?)"
                 " ON CONFLICT(domain, provider) DO UPDATE SET resource_id=excluded.resource_id, ssl_id=excluded.ssl_id,"
                 " cert_not_after=excluded.cert_not_after",
                 (domain, provider, domain, None if resource_id is None else str(resource_id),
-                 None if ssl_id is None else str(ssl_id), cert_not_after))
+                 None if ssl_id is None else str(ssl_id), cert_not_after, domain))
+            if provider == "gcore":  # legacy columns, so a rollback to 0.4.x reads current values
+                self.conn.execute("UPDATE domains SET gcore_resource_id=?, gcore_ssl_id=?, cert_not_after=? WHERE name=?",
+                                  (resource_id, ssl_id, cert_not_after, domain))
             for h in hostnames:
                 self._set_target(h, provider, target)
 
     def _set_target(self, hostname: str, provider: str, target: str | None) -> None:
+        if provider == "gcore":
+            self.conn.execute("UPDATE hostnames SET gcore_target=? WHERE name=?", (target, hostname))  # legacy
         if target:
-            self.conn.execute("INSERT INTO hostname_backups (hostname, provider, target) VALUES (?, ?, ?)"
+            self.conn.execute("INSERT INTO hostname_backups (hostname, provider, target)"
+                              " SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM hostnames WHERE name = ?)"
                               " ON CONFLICT(hostname, provider) DO UPDATE SET target=excluded.target",
-                              (hostname, provider, target))
+                              (hostname, provider, target, hostname))
         else:
             self.conn.execute("DELETE FROM hostname_backups WHERE hostname=? AND provider=?", (hostname, provider))
 
