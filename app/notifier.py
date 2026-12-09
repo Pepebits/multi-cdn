@@ -36,7 +36,7 @@ LATE_RETRY = 300  # one more attempt for switches and errors, the alerts that mu
 BLOCK_CODES = (event_codes.BLOCK_START, event_codes.BLOCK_END)
 # Configuración que se avisa: la primera preparación y las renovaciones automáticas (una
 # actualización la lanza el usuario, que ya lo ve en el panel).
-NOTIFIED_CONFIG = (event_codes.GCORE_PREPARED, event_codes.CERT_RENEWED, event_codes.WEEKLY_SUMMARY)
+NOTIFIED_CONFIG = (event_codes.BACKUP_PREPARED, event_codes.CERT_RENEWED, event_codes.WEEKLY_SUMMARY)
 ICON = {"switch": "🔀", "alert": "⚠️", "error": "❌", "auth": "🔐", "config": "✅"}
 
 

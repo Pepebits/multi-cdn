@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 
 from .config import Domain, Hostname, Inventory
 from .i18n import N_
+from .providers import backups
 
 Translate = Callable[..., str]
 
@@ -29,20 +30,29 @@ def _restore(h: Hostname, t: Translate) -> str:
 def _domain(name: str, d: Domain, t: Translate) -> list[str]:
     out = [f"== {name} ({t(PRIORITY[d.priority])})", ""]
     switching = [h for h in d.hostnames if h.failover]
-    if not d.gcore_resource_id or not switching or not all(h.gcore_target for h in switching):
-        return out + [t(N_("Not prepared on Gcore: it cannot be moved by hand either. Prepare it from the panel.")), ""]
+    ready = [b.provider for b in d.backups
+             if b.resource_id and switching and all(h.targets.get(b.provider) for h in switching)]
+    if not ready:
+        return out + [t(N_("Not prepared on any backup CDN: it cannot be moved by hand either. Prepare it from the "
+                           "panel.")), ""]
+    provider = ready[0]  # the first one automatic switching would use
+    cdn = backups.label(provider)
     first = switching[0]
-    target = first.gcore_target.rstrip(".") if first.gcore_target else ""
+    target = first.targets[provider].rstrip(".")
     out += [
-        t(N_("1. Check first that Gcore serves it (from any computer):")),
+        t(N_("1. Check first that {cdn} serves it (from any computer):"), cdn=cdn),
         f"   curl -sI --connect-to {first.name}:443:{target}:443 https://{first.name}/",
         "   " + t(N_("A status below 500 (200, 301, 302…) means it does.")),
         "",
-        t(N_("2. Switch to Gcore: Cloudflare dashboard → {domain} → DNS → Records. For each hostname, delete its "
-             "record and add:"), domain=name),
+        t(N_("2. Switch to {cdn}: Cloudflare dashboard → {domain} → DNS → Records. For each hostname, delete its "
+             "record and add:"), cdn=cdn, domain=name),
     ]
-    out += [f"   - CNAME {h.name} → {(h.gcore_target or '').rstrip('.')}, " + t(N_("DNS only (grey cloud), TTL 1 min"))
+    out += [f"   - CNAME {h.name} → {h.targets[provider].rstrip('.')}, " + t(N_("DNS only (grey cloud), TTL 1 min"))
             for h in switching]
+    for other in ready[1:]:
+        out += ["   " + t(N_("If {cdn} does not serve it, {other} instead: {targets}"), cdn=cdn,
+                          other=backups.label(other),
+                          targets=", ".join(f"{h.name} → {h.targets[other].rstrip('.')}" for h in switching))]
     out += ["", t(N_("3. Back to Cloudflare, when the block is over: delete each CNAME and add again:"))]
     out += [f"   - {_restore(h, t)}" for h in switching]
     if stay := [h.name for h in d.hostnames if not h.failover]:
@@ -56,14 +66,14 @@ def sheet(inventory: Inventory, t: Translate, now: datetime | None = None) -> st
         t(N_("Multi-CDN emergency sheet · generated {time} UTC"), time=f"{now:%Y-%m-%d %H:%M}"),
         "",
         t(N_("For when neither the panel nor the server's terminal can switch (the server is down, say). If the "
-             "terminal works, use it instead: it checks Gcore and never exposes the origin:")),
-        "   docker compose exec panel python -m app.cli switch <domain> gcore",
+             "terminal works, use it instead: it checks the backup CDN and never exposes the origin:")),
+        "   docker compose exec panel python -m app.cli switch <domain> " + "|".join(backups.BACKUPS),
         "",
         t(N_("Never set a record to your origin IP with the proxy off (grey cloud): it would publish the IP the "
              "CDNs are hiding.")),
         t(N_("When the panel is back it reads these records and takes over again; pause its automatic switching "
              "for a domain if you want it to stay where you left it.")),
-        t(N_("Generate it again after adding domains or hostnames, or after preparing one on Gcore.")),
+        t(N_("Generate it again after adding domains or hostnames, or after preparing one on a backup CDN.")),
         "",
     ]
     for name, domain in inventory.ordered_domains():

@@ -42,7 +42,7 @@ async def historial(request: Request, dominio: str | None = None, actor: str | N
 # ---------------------------------------------------------------- Estadísticas
 
 STATS_CACHE_TTL = timedelta(minutes=30)
-CDN_LABEL = {"cloudflare": "Cloudflare", "gcore": "Gcore", "mixed": N_("Mixed"), "unknown": N_("No data")}
+CDN_LABEL = {"cloudflare": "Cloudflare", "mixed": N_("Mixed"), "unknown": N_("No data")}
 
 
 async def _cached(state: State, key, factory):

@@ -27,7 +27,7 @@ from .auth import AuthStore
 from .config import load_dotenv, load_inventory
 from .credentials import CredentialStore
 from .db import EventStore
-from .gcore_setup import renew_and_check
+from .backup_setup import renew_and_check
 from .gcore_usage import refresh_usage
 from .i18n import tr
 from .inventory_store import InventoryStore
@@ -49,9 +49,9 @@ from .tasks import (
     CALENDAR_INTERVAL,
     CF_SYNC_INTERVAL,
     DNS_INTERVAL,
-    GCORE_WATCH_INTERVAL,
-    check_gcore_readiness,
-    gcore_ready_interval,
+    BACKUP_WATCH_INTERVAL,
+    check_backup_readiness,
+    backup_ready_interval,
     HEARTBEAT_INTERVAL,
     ORIGIN_HEALTH_INTERVAL,
     PRUNE_INTERVAL,
@@ -70,7 +70,7 @@ from .tasks import (
     refresh_dns,
     refresh_feed,
     restore_block_state,
-    watch_gcore,
+    watch_backups,
 )
 
 log = logging.getLogger("multicdn")
@@ -119,8 +119,8 @@ async def lifespan(app: FastAPI):
             asyncio.create_task(_loop(int(firewall_status.CHECK_INTERVAL.total_seconds()), check_firewall, state)),
             asyncio.create_task(_delayed_loop(120, HEARTBEAT_INTERVAL, heartbeat.beat, state)),
             asyncio.create_task(_delayed_loop(15, ORIGIN_HEALTH_INTERVAL, origin_health.check, state)),
-            asyncio.create_task(_delayed_loop(60, GCORE_WATCH_INTERVAL, watch_gcore, state)),
-            asyncio.create_task(_delayed_loop(180, lambda: gcore_ready_interval(state), check_gcore_readiness, state)),
+            asyncio.create_task(_delayed_loop(60, BACKUP_WATCH_INTERVAL, watch_backups, state)),
+            asyncio.create_task(_delayed_loop(180, lambda: backup_ready_interval(state), check_backup_readiness, state)),
             asyncio.create_task(_delayed_loop(240, summary.CHECK_INTERVAL, summary.weekly_summary, state)),
             asyncio.create_task(_delayed_loop(30, disk.INTERVAL, disk.check, state)),
             asyncio.create_task(_delayed_loop(90, CHANNEL_RECHECK_INTERVAL, recheck_channels, state)),

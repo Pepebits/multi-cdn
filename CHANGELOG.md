@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Fastly as a second backup CDN.** Each domain page has a card per backup CDN (Gcore and
+  Fastly) to prepare, update and check it, and a switch button for each one that is ready. On
+  Fastly the panel creates a service per domain (HTTPS to the origin with its certificate
+  checked, the secret `X-Origin-Auth` header, no caching unless the origin asks, HTTP → HTTPS)
+  and uploads the same Let's Encrypt certificate it issues for Gcore; renewals replace it in
+  place. Fastly tokens are added in Settings → Provider accounts or as `FASTLY_API_TOKEN`.
+- **Automatic switching tries the backups in order.** If the first backup a domain was prepared
+  on fails its check during a block, the engine switches to the next one and says why in the
+  history. The 6-hourly readiness check, the 5-minute watch while serving, certificate renewal
+  and expiry alerts cover every backup.
+
+### Changed
+- The Caddy secrets file (`origin-secrets --caddy`) now also carries Fastly's secret: regenerate
+  it before preparing a domain on Fastly, and set `INCLUDE_FASTLY=1` in the firewall.
+- Re-importing or adding a hostname no longer clears the backup target typed for it.
+- Deleting a domain can delete its resources on every backup CDN.
+
 ## [0.4.1] - 2026-12-08
 
 ### Changed

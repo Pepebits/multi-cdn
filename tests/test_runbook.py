@@ -13,7 +13,7 @@ from app.signals.dnscheck import Resolution
 def setup(client, monkeypatch):
     state = client.app.state.mc
     cf = state.creds.add("cloudflare", "CF", "cf-token-123456")
-    state.store.set_credentials("example.com", cf, None)
+    state.store.set_credentials("example.com", cf)
     state.store.set_gcore("example.com", 33, 22, "2027-01-01T00:00:00+00:00", "cl-test.gcorecdn.com",
                           ["example.com", "www.example.com"])
 
@@ -28,7 +28,7 @@ def run(coro):
 
 
 def test_switch_asks_for_confirmation_and_records_it(setup, monkeypatch):
-    async def ok(state, name):
+    async def ok(state, name, provider):
         return None
     monkeypatch.setattr(failover, "check_backup", ok)
     out = []
@@ -44,7 +44,7 @@ def test_switch_asks_for_confirmation_and_records_it(setup, monkeypatch):
 
 
 def test_failed_backup_check_stops_unless_forced(setup, monkeypatch):
-    async def broken(state, name):
+    async def broken(state, name, provider):
         return "example.com: HTTP 503 vía Gcore"
     monkeypatch.setattr(failover, "check_backup", broken)
     out = []
@@ -66,6 +66,6 @@ def test_status_marks_auto_domains_that_cannot_switch(setup):
     assert run(runbook.status(out=out.append)) == 0
     marks = [line.strip() for line in out if "NO disponible" in line]
     # example.net (reactive, no credential); example.com is ready
-    assert marks == ["cambio automático NO disponible: sin credencial de Cloudflare, sin zona de Cloudflare, sin preparar en Gcore"]
+    assert marks == ["cambio automático NO disponible: sin credencial de Cloudflare, sin zona de Cloudflare, sin preparar en ningún CDN de respaldo"]
     net = out.index(next(line for line in out if line.startswith("\nexample.net")))
     assert "NO disponible" in out[net + 1]

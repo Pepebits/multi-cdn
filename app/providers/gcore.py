@@ -1,19 +1,18 @@
 """Adaptador Gcore CDN: verificación, grupos de origen, certificados y recursos.
 
+Implements the backup CDN interface described in providers/backups.py.
 Referencia: https://docs.gcore.com/api-reference/cdn
 """
 
 from __future__ import annotations
 
-import asyncio
-import socket
-import ssl
 from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 
-from ..i18n import N_, tn
+from ..i18n import N_, tn, tr
+from .backups import Provision, Provisioned, ProviderError
 
 API = "https://api.gcore.com"
 
@@ -22,12 +21,8 @@ def _client(token: str) -> httpx.AsyncClient:
     return httpx.AsyncClient(base_url=API, timeout=30, headers={"Authorization": f"APIKey {token}"})
 
 
-class GcoreError(RuntimeError):
+class GcoreError(ProviderError):
     """Gcore answered with an HTTP error; status says which."""
-
-    def __init__(self, message: str, status: int):
-        super().__init__(message)
-        self.status = status
 
 
 def _check(r: httpx.Response, what: str) -> Any:
@@ -118,85 +113,22 @@ async def ensure_resource(token: str, payload: dict) -> int:
         return _check(await c.post("/cdn/resources", json=payload), N_("the resource creation"))["id"]
 
 
-async def probe_edge(edge_host: str, hostname: str, timeout: float = 15) -> tuple[bool, str]:
-    """GET https://hostname/ conectando a la IP de borde de Gcore (equivale a curl --resolve)."""
-    loop = asyncio.get_running_loop()
-    infos = await loop.getaddrinfo(edge_host, 443, type=socket.SOCK_STREAM)
-    # IPv4 primero: muchas redes no tienen salida IPv6 y el borde publica ambas
-    ips = sorted({str(i[4][0]) for i in infos}, key=lambda a: (":" in a, a))  # always the same order
-    ctx = ssl.create_default_context()
-    reader = writer = None
-    ip = "?"
-    last_exc: Exception | None = None
-    for candidate in ips:
-        try:
-            reader, writer = await asyncio.wait_for(
-                asyncio.open_connection(candidate, 443, ssl=ctx, server_hostname=hostname), timeout)
-            ip = candidate
-            break
-        except (ssl.SSLError, OSError, asyncio.TimeoutError) as exc:
-            last_exc = exc
-    try:
-        if writer is None:
-            raise last_exc or OSError("no addresses")
-    except ssl.SSLCertVerificationError as exc:
-        return False, tn("{host}: invalid certificate on Gcore ({error})", host=hostname, error=exc.verify_message)
-    except ssl.SSLError as exc:
-        return False, tn("{host}: TLS error at the Gcore edge ({error}); if the resource is new, it may still be "
-                         "propagating", host=hostname, error=exc.reason or exc.strerror or exc)
-    except (OSError, asyncio.TimeoutError) as exc:
-        return False, tn("{host}: cannot connect to the Gcore edge ({error})", host=hostname, error=type(exc).__name__)
-    assert reader is not None  # opened together with writer
-    cert = writer.get_extra_info("peercert") or {}
-    writer.write(f"HEAD / HTTP/1.1\r\nHost: {hostname}\r\nUser-Agent: multicdn-probe\r\nConnection: close\r\n\r\n".encode())
-    await writer.drain()
-    status = (await asyncio.wait_for(reader.readline(), timeout)).decode(errors="replace").strip()
-    writer.close()
-    expires = cert.get("notAfter", "?")
-    code = status.split(" ")[1] if len(status.split(" ")) > 1 else "?"
-    ok = code.isdigit() and int(code) < 500
-    return ok, tn("{host}: HTTP {code} via Gcore ({ip}), certificate valid until {expires}", host=hostname, code=code,
-                  ip=ip, expires=expires)
+async def provision(token: str, req: Provision) -> Provisioned:
+    """Origin group, certificate and CDN resource for the domain's hostnames."""
+    target = await account_cname(token)
+    req.log(tr("Gcore account verified · DNS target: {target}", target=target))
+    group_id = await ensure_origin_group(token, f"multicdn-{req.server}", req.origin_ip)
+    req.log(tr("Origin group multicdn-{server} ready (id {id}, HTTPS :443)", server=req.server, id=group_id))
+    ssl_id = await upload_certificate(token, req.cert_name, req.fullchain, req.privkey)
+    req.log(tr("Certificate uploaded to Gcore as {name} (id {id})", name=req.cert_name, id=ssl_id))
+    payload = resource_payload(req.primary, req.hostnames[1:], group_id, ssl_id, req.secret_header)
+    resource_id = await ensure_resource(token, payload)
+    req.log(tr("CDN resource ready (id {id}): {hosts} · cache only if the origin asks for it · WebSockets · "
+               "X-Origin-Auth header", id=resource_id, hosts=", ".join(req.hostnames)))
+    return Provisioned(resource_id=str(resource_id), ssl_id=str(ssl_id), target=target)
 
 
-EDGE_RESOLVERS = ("1.1.1.1", "8.8.8.8", "9.9.9.9")
-
-
-async def edge_ipv4s(edge_host: str) -> list[str]:
-    """IPv4 del borde vistas desde varios resolvers: Gcore responde con IPs distintas según quién pregunte."""
-    import dns.asyncresolver
-    import dns.exception
-
-    loop = asyncio.get_running_loop()
-    ips: set[str] = set()
-    try:
-        ips |= {str(i[4][0]) for i in await loop.getaddrinfo(edge_host, 443, family=socket.AF_INET, type=socket.SOCK_STREAM)}
-    except OSError:
-        pass
-    for ns in EDGE_RESOLVERS:
-        resolver = dns.asyncresolver.Resolver(configure=False)
-        resolver.nameservers, resolver.lifetime = [ns], 5
-        try:
-            ips |= {r.address for r in await resolver.resolve(edge_host, "A")}
-        except dns.exception.DNSException:
-            pass
-    return sorted(ips)
-
-
-async def probe_all_edges(edge_host: str, hostname: str, timeout: float = 15) -> tuple[bool, str]:
-    """Como probe_edge, pero contra cada IPv4 conocida del borde: un recurso recién creado
-    puede servir ya en un punto de presencia y dar 503 en otro."""
-    ips = await edge_ipv4s(edge_host)
-    if not ips:
-        return False, tn("{host}: the Gcore edge {edge} does not resolve", host=hostname, edge=edge_host)
-    for ip in ips:
-        ok, detail = await probe_edge(ip, hostname, timeout)
-        if not ok:
-            return False, detail
-    return True, tn("{host}: responds via Gcore on {ips}", host=hostname, ips=", ".join(ips))
-
-
-async def resource_status(token: str, resource_id: int) -> str:
+async def resource_status(token: str, resource_id: str) -> str:
     """«active» cuando el recurso ya está desplegado en todo el borde («processed» mientras se propaga)."""
     async with _client(token) as c:
         return _check(await c.get(f"/cdn/resources/{resource_id}"), N_("the resource read")).get("status", "?")
@@ -236,7 +168,7 @@ async def account_limits(token: str) -> dict:
     return {"resources": len(resources), "max_resources": me.get("max_objects_count")}
 
 
-async def delete_resource(token: str, resource_id: int) -> None:
+async def delete_resource(token: str, resource_id: str) -> None:
     """Gcore exige desactivar el recurso (PUT con active=false y su originGroup) antes de borrarlo."""
     async with _client(token) as c:
         res = _check(await c.get(f"/cdn/resources/{resource_id}"), N_("the resource read"))
@@ -248,7 +180,7 @@ async def delete_resource(token: str, resource_id: int) -> None:
             _check(r, N_("the resource deletion"))
 
 
-async def delete_certificate(token: str, ssl_id: int) -> None:
+async def delete_certificate(token: str, ssl_id: str) -> None:
     async with _client(token) as c:
         r = await c.delete(f"/cdn/sslData/{ssl_id}")
     if r.status_code not in (200, 204, 404):

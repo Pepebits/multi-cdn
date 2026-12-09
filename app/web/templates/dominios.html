@@ -13,7 +13,7 @@
   <div class="table-wrap" role="region" tabindex="0" aria-label="{{ _('Domains table, scrollable') }}">
     <table class="stack">
       <caption class="visually-hidden">{{ _('Domains in the inventory') }}</caption>
-      <thead><tr><th scope="col">{{ _('Domain') }}</th><th scope="col">{{ _('Priority') }}</th><th scope="col">{{ _('Policy') }}</th><th scope="col">{{ _('Status') }}</th><th scope="col">Hostnames</th><th scope="col">Gcore</th><th scope="col"><span class="visually-hidden">{{ _('Actions') }}</span></th></tr></thead>
+      <thead><tr><th scope="col">{{ _('Domain') }}</th><th scope="col">{{ _('Priority') }}</th><th scope="col">{{ _('Policy') }}</th><th scope="col">{{ _('Status') }}</th><th scope="col">Hostnames</th><th scope="col">{{ _('Backup') }}</th><th scope="col"><span class="visually-hidden">{{ _('Actions') }}</span></th></tr></thead>
       <tbody>
         {% for d in domains %}
         <tr>
@@ -22,7 +22,7 @@
           <td data-label="{{ _('Policy') }}">{{ d.policy_label }}</td>
           <td data-label="{{ _('Status') }}"><span class="pill tone-{{ d.status_tone }}">{{ d.status_label }}</span>{{ m.change_badge(changes.get(d.name)) }}{{ m.auto_notice(autos.get(d.name), d.name) }}</td>
           <td data-label="Hostnames" class="mono">{{ d.hosts|length }}</td>
-          <td data-label="Gcore">{{ _('ready') if d.gcore_ready else _('not set up') }}</td>
+          <td data-label="{{ _('Backup') }}">{% if d.switch_targets %}{% for key in d.switch_targets %}{{ cdn_label(key) }}{{ ' → ' if not loop.last }}{% endfor %}{% else %}{{ _('not set up') }}{% endif %}</td>
           <td class="actions-cell"><button class="btn btn--danger btn--sm" type="button" data-open="del-{{ loop.index }}">{{ _('Delete') }}<span class="visually-hidden"> {{ d.name }}</span></button></td>
         </tr>
         {% endfor %}

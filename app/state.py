@@ -27,7 +27,7 @@ from .signals import hayahora
 from .views import DomainView, build_all
 
 if TYPE_CHECKING:  # solo para los tipos: importarlos de verdad crearía ciclos
-    from .gcore_setup import Job
+    from .backup_setup import Job
     from .gcore_usage import Usage
     from .heartbeat import Beat
     from .origin_health import OriginHealth
@@ -55,7 +55,7 @@ class State:
     cf_sync_errors: dict[str, str] = field(default_factory=dict)  # dominio -> error
     cf_outage: set[str] = field(default_factory=set)  # dominios cuyo último error fue caída de la API (no el token)
     cf_multi_records: dict[str, list[str]] = field(default_factory=dict)  # dominio -> hostnames con varios registros web
-    jobs: dict[str, Job] = field(default_factory=dict)  # dominio -> Job de preparación en Gcore
+    jobs: dict[str, Job] = field(default_factory=dict)  # dominio -> Job de preparación en un CDN de respaldo
     blocked_domains: set[str] = field(default_factory=set)  # dominios con sus IPs de Cloudflare bloqueadas
     block_clear_since: dict[str, datetime] = field(default_factory=dict)  # dominio bloqueado -> desde cuándo no lo parece
     cf_live: dict[str, dict[str, Any]] = field(default_factory=dict)  # hostname -> registro actual en Cloudflare (to_backup, target)
@@ -75,8 +75,9 @@ class State:
     feed_etag: str | None = None  # ETag of the last feed read (conditional GET)
     # domain -> (CDN it should resolve to, hostnames switched, when): until public DNS shows it
     pending_dns: dict[str, tuple[str, list[str], datetime]] = field(default_factory=dict)
-    # domain -> (when, problem or None): last check that Gcore could serve it (tasks.check_gcore_readiness)
-    gcore_ready: dict[str, tuple[datetime, str | None]] = field(default_factory=dict)
+    # (domain, backup CDN) -> (when, problem or None): last check that it could serve the domain
+    # (tasks.check_backup_readiness)
+    backup_ready: dict[tuple[str, str], tuple[datetime, str | None]] = field(default_factory=dict)
     feed_mode: str | None = None  # "fast" | "idle": feed polling mode, to log only its changes
 
     def __post_init__(self) -> None:

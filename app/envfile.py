@@ -2,7 +2,7 @@
 the encrypted database.
 
 Only the variables in MANAGED live there (the notification and integration secrets plus the
-Cloudflare and Gcore tokens). Everything else (MULTICDN_SECRET_KEY, MULTICDN_DRY_RUN, ORIGIN_*,
+Cloudflare and backup CDN tokens). Everything else (MULTICDN_SECRET_KEY, MULTICDN_DRY_RUN, ORIGIN_*,
 Compose interpolation such as MULTICDN_ENV_FILE) stays in the main .env, which the container
 cannot read or write: Compose passes it with env_file only.
 

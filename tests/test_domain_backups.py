@@ -66,14 +66,16 @@ def test_migrates_gcore_columns_once(secrets):
 
 
 def test_credentials_and_preparation(inv):
-    inv.set_credentials("example.com", 1, None)
+    inv.set_credentials("example.com", 1, {"gcore": None})
     assert inv.load().domains["example.com"].backups == []  # no Gcore credential: no row
-    inv.set_credentials("example.com", 1, 2)
+    inv.set_credentials("example.com", 1, {"gcore": 2})
     inv.set_gcore("example.com", 10, 20, "2027-01-01T00:00:00+00:00", "cl-x.gcorecdn.com", ["example.com"])
     d = inv.load().domains["example.com"]
     assert (d.cloudflare_credential, d.gcore_credential, d.gcore_resource_id, d.gcore_ssl_id) == (1, 2, 10, 20)
     assert {h.name: h.gcore_target for h in d.hostnames} == {"example.com": "cl-x.gcorecdn.com", "www.example.com": None}
-    inv.set_credentials("example.com", 1, None)  # unassigning the credential keeps what was prepared
+    inv.set_credentials("example.com", 1, {"fastly": 3})  # another backup's credential leaves Gcore's alone
+    assert inv.load().domains["example.com"].gcore_credential == 2
+    inv.set_credentials("example.com", 1, {"gcore": None})  # unassigning the credential keeps what was prepared
     d = inv.load().domains["example.com"]
     assert d.gcore_credential is None and d.gcore_resource_id == 10
 
@@ -93,7 +95,7 @@ def test_credential_usage_counts_backups(secrets, inv):
     creds = CredentialStore(secrets)
     cf = creds.add("cloudflare", "cf", "cf-token-value-1234")
     gc = creds.add("gcore", "gc", "gcore-token-value-1234")
-    inv.set_credentials("example.com", cf, gc)
+    inv.set_credentials("example.com", cf, {"gcore": gc})
     assert creds.usage(gc) == ["example.com"] and creds.usage(cf) == ["example.com"]
     with pytest.raises(ValueError):
         creds.delete(gc)
@@ -146,7 +148,7 @@ def test_preparation_saved_even_if_a_hostname_was_removed_meanwhile(inv):
     assert d.gcore_resource_id == 10 and d.hostnames[0].gcore_target == "cl-x.gcorecdn.com"
     inv.delete_domain("example.com")
     inv.set_gcore("example.com", 11, 21, None, "cl-x.gcorecdn.com", ["example.com"])  # nor a deleted domain
-    inv.set_credentials("example.com", 1, 2)
+    inv.set_credentials("example.com", 1, {"gcore": 2})
     assert "example.com" not in inv.load().domains
 
 
@@ -163,7 +165,7 @@ def test_migration_is_all_or_nothing(secrets, monkeypatch):
 
 def test_legacy_columns_follow_gcore_changes(secrets, inv):
     # So a rollback to 0.4.x reads the current Gcore resource, certificate, credential and targets.
-    inv.set_credentials("example.com", 1, 2)
+    inv.set_credentials("example.com", 1, {"gcore": 2})
     inv.set_gcore("example.com", 10, 20, "2027-01-01T00:00:00+00:00", "cl-x.gcorecdn.com", ["example.com"])
     row = secrets.conn.execute("SELECT gcore_credential, gcore_resource_id, gcore_ssl_id, cert_not_after FROM domains"
                                " WHERE name='example.com'").fetchone()

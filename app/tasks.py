@@ -50,10 +50,10 @@ USAGE_INTERVAL = 3600
 BACKUP_INTERVAL = 24 * 3600
 HEARTBEAT_INTERVAL = 300
 ORIGIN_HEALTH_INTERVAL = 120
-GCORE_WATCH_INTERVAL = 300
-GCORE_READY_INTERVAL = 6 * 3600  # check prepared domains still on Cloudflare
-GCORE_READY_RETRY = 600          # after a failure, look again soon; alert if it still fails
-GCORE_WATCH_AFTER = timedelta(minutes=4)  # alert on the second failed check in a row (5 min apart)
+BACKUP_WATCH_INTERVAL = 300
+BACKUP_READY_INTERVAL = 6 * 3600  # check prepared backups of domains still on Cloudflare
+BACKUP_READY_RETRY = 600          # after a failure, look again soon; alert if it still fails
+BACKUP_WATCH_AFTER = timedelta(minutes=4)  # alert on the second failed check in a row (5 min apart)
 
 
 async def refresh_feed(state: State, now: datetime | None = None) -> None:
@@ -83,11 +83,11 @@ async def refresh_feed(state: State, now: datetime | None = None) -> None:
 
 
 FEED_LOG_REASON = {"feed": "feed failing or stale", "calendar": "no match calendar", "match": "match window",
-                   "gcore": "serving from Gcore", "blocks": "blocks underway"}
+                   "backup": "serving from a backup CDN", "blocks": "blocks underway"}
 
 
 def feed_mode(state: State, now: datetime | None = None) -> tuple[int, str | None]:
-    """(seconds until the next feed read, why it is fast: feed | calendar | match | gcore |
+    """(seconds until the next feed read, why it is fast: feed | calendar | match | backup |
     blocks, or None when idle). ADR-001: 90 s while something is going on, else the idle
     interval from Settings → Automatic switching (300 s by default)."""
     now = now or datetime.now(UTC)
@@ -102,7 +102,7 @@ def feed_mode(state: State, now: datetime | None = None) -> tuple[int, str | Non
         reason = "match"
     elif any(backups.is_backup(r.provider) for r in state.resolutions.values()) \
             or any(state.engine.get(n).sim_backup for n in state.inventory.domains):
-        reason = "gcore"
+        reason = "backup"
     elif state.blocked_domains or feed.blocked_ips() >= FEED_FAST_MASS:
         reason = "blocks"
     idle = state.events.get_setting("feed_interval")
@@ -246,21 +246,23 @@ def check_block_transitions(state: State, now: datetime | None = None) -> None:
         return  # sin DNS comprobado el estado del dominio aún no es fiable
     pending_cf = any(d.cloudflare_credential and d.zone_id for d in state.inventory.domains.values())
     if pending_cf and state.cf_sync_at is None:
-        return  # esperar a leer los registros reales (p. ej. un apex aplanado hacia Gcore)
+        return  # esperar a leer los registros reales (p. ej. un apex aplanado hacia un respaldo)
     auto = failover.auto_enabled(state)
     for d in state.views():
         blocked = d.blocked_count > 0
         cfg = state.inventory.domains[d.name]
-        is_auto = auto and failover.eligible(cfg) and cfg.gcore_resource_id
+        ready = failover.ready_backups(cfg)
+        is_auto = auto and failover.eligible(cfg) and bool(ready)
+        first = backups.label(ready[0]) if ready else tn("a backup CDN")
         if blocked:
             state.block_clear_since.pop(d.name, None)
         if blocked and d.name not in state.blocked_domains:
             state.blocked_domains.add(d.name)
             if d.status == "cloudflare":
-                where = (tn("still on Cloudflare: automatic switching will switch it to Gcore") if is_auto
-                         else tn("still on Cloudflare: consider switching to Gcore"))
+                where = (tn("still on Cloudflare: automatic switching will switch it to {cdn}", cdn=first) if is_auto
+                         else tn("still on Cloudflare: consider switching to {cdn}", cdn=first))
             elif backups.is_backup(d.status):
-                where = tn("already served by Gcore")
+                where = tn("already served by {cdn}", cdn=backups.label(d.status))
             else:
                 from .views import STATUS
                 where = tn("current status: {status}", status=tn(STATUS[d.status][0]).lower())
@@ -281,9 +283,10 @@ def check_block_transitions(state: State, now: datetime | None = None) -> None:
                 calendar = state.calendar
                 match = (calendar.active(now, failover.match_lead(state, cfg.priority))
                          if calendar and not calendar.is_stale(now) and cfg.policy == "preventive" else None)
-                if match:  # the match window keeps it on Gcore: say so instead of promising a return
-                    summary = tn("Block ended on its Cloudflare IPs; it stays on Gcore during the {match} match, "
+                if match:  # the match window keeps it on the backup: say so instead of promising a return
+                    summary = tn("Block ended on its Cloudflare IPs; it stays on {cdn} during the {match} match, "
                                  "then returns to Cloudflare after {mins} min without blocks",
+                                 cdn=backups.label(d.status) if backups.is_backup(d.status) else first,
                                  match=f"{match.competition} ({match.name}, {match.kickoff:%H:%M} UTC)", mins=mins)
                 else:
                     summary = tn("Block ended on its Cloudflare IPs; automatic return to Cloudflare after {mins} min without blocks",
@@ -389,7 +392,7 @@ async def refresh_cloudflare(state: State, alert: bool = True) -> None:
             state.cf_sync_errors.pop(name, None)
             state.cf_outage.discard(name)
             # A + AAAA (o varios A) en un hostname que conmuta: Cloudflare no deja convertir uno en
-            # CNAME mientras existan los otros, así que el cambio a Gcore fallaría en pleno bloqueo.
+            # CNAME mientras existan los otros, así que el cambio a un respaldo fallaría en pleno bloqueo.
             counts = Counter(r["name"] for r in listed)
             multi = sorted(h.name for h in domain.hostnames if h.failover and counts[h.name] > 1)
             state.cf_multi_records[name] = multi
@@ -406,7 +409,7 @@ async def refresh_cloudflare(state: State, alert: bool = True) -> None:
             if r:
                 state.cf_live[h.name] = {"to_backup": bool(r.get("backup")), "backup": r.get("backup"),
                                          "target": r.get("cname_target")}
-            # Solo mientras sigue en Cloudflare: si ya apunta a Gcore, el registro actual no es el original.
+            # Solo mientras sigue en Cloudflare: si ya apunta a un respaldo, el registro actual no es el original.
             if r and r["proxied"] and (r["id"], r["origin_kind"], r["tunnel_target"], r["cname_target"]) != (
                     h.cloudflare_record_id, h.origin_kind, h.tunnel_target, h.cname_target):
                 changed |= state.store.set_cloudflare_record(h.name, r["id"], r["origin_kind"], r["tunnel_target"], r["cname_target"])
@@ -420,7 +423,7 @@ async def refresh_cloudflare(state: State, alert: bool = True) -> None:
 
 def check_cloudflare_read(state: State, now: datetime | None = None) -> None:
     """One alert per Cloudflare credential whose reads keep failing (after 8 min), and one when
-    they work again: until then a switch to Gcore would fail too."""
+    they work again: until then a switch to a backup CDN would fail too."""
     by_cred: dict[int, list[str]] = {}
     for name, domain in state.inventory.domains.items():
         if domain.cloudflare_credential and domain.zone_id and state.creds.secret(domain.cloudflare_credential):
@@ -547,23 +550,26 @@ async def recheck_dns_soon(state: State) -> None:
             log.exception("DNS re-check after a switch failed")
 
 
-async def watch_gcore(state: State, now: datetime | None = None) -> None:
-    """While a domain is served by Gcore (public DNS), check every 5 min that Gcore still serves it: the same
-    checks as before a switch (resource active, edge resolves and answers HTTPS for each hostname).
-    From the VPS this cannot see blocks inside Spanish ISPs, only Gcore failing for everyone."""
+async def watch_backups(state: State, now: datetime | None = None) -> None:
+    """While a domain is served by a backup CDN (public DNS), check every 5 min that it still serves
+    it: the same checks as before a switch (resource active, edge resolves and answers HTTPS for each
+    hostname). From the VPS this cannot see blocks inside Spanish ISPs, only the CDN failing for everyone."""
     for view in state.views():
-        key = f"gcore_serving:{view.name}"
-        if view.status != "gcore":
-            alerts.clear(state, key, now=now)  # left Gcore: nothing to report
-            continue
-        problem = await failover.check_backup(state, view.name)
-        if problem:
-            alerts.problem(state, key, tn("Gcore is not serving {domain}: {problem}", domain=view.name, problem=problem),
-                           domain=view.name, kind="error", after=GCORE_WATCH_AFTER, now=now)
-        else:
-            alerts.clear(state, key, lambda lasted, name=view.name: tn(
-                "Gcore serves {domain} again (it failed for {minutes} min)", domain=name,
-                minutes=alerts.minutes(lasted)), domain=view.name, now=now)
+        for provider in backups.BACKUPS:
+            key = f"{provider}_serving:{view.name}"
+            if view.status != provider:
+                alerts.clear(state, key, now=now)  # not on this CDN: nothing to report
+                continue
+            cdn = backups.label(provider)
+            problem = await failover.check_backup(state, view.name, provider)
+            if problem:
+                alerts.problem(state, key, tn("{cdn} is not serving {domain}: {problem}", cdn=cdn, domain=view.name,
+                                              problem=problem),
+                               domain=view.name, kind="error", after=BACKUP_WATCH_AFTER, now=now)
+            else:
+                alerts.clear(state, key, lambda lasted, name=view.name, cdn=cdn: tn(
+                    "{cdn} serves {domain} again (it failed for {minutes} min)", cdn=cdn, domain=name,
+                    minutes=alerts.minutes(lasted)), domain=view.name, now=now)
 
 
 DNS_PROPAGATION_LIMIT = timedelta(minutes=30)
@@ -599,38 +605,40 @@ def check_propagation(state: State, now: datetime | None = None) -> None:
                 "records in Cloudflare", domain=domain, cdn=cdn, minutes=int(DNS_PROPAGATION_LIMIT.total_seconds() // 60)))
 
 
-def gcore_ready_interval(state: State) -> int:
+def backup_ready_interval(state: State) -> int:
     """Every 6 h; every 10 min while some domain failed its last check."""
-    failing = any(problem for _, problem in state.gcore_ready.values())
-    return GCORE_READY_RETRY if failing else GCORE_READY_INTERVAL
+    failing = any(problem for _, problem in state.backup_ready.values())
+    return BACKUP_READY_RETRY if failing else BACKUP_READY_INTERVAL
 
 
-async def check_gcore_ready(state: State, name: str, now: datetime | None = None) -> str | None:
-    """Could Gcore serve this domain right now? The pre-switch checks (resource active, edge
-    resolves, HTTPS answers with the real hostname, edge not blocked), without touching DNS."""
-    problem = await failover.check_backup(state, name)
-    state.gcore_ready[name] = (now or datetime.now(UTC), problem)
+async def check_backup_ready(state: State, name: str, provider: str, now: datetime | None = None) -> str | None:
+    """Could this backup CDN serve the domain right now? The pre-switch checks (resource active,
+    edge resolves, HTTPS answers with the real hostname, edge not blocked), without touching DNS."""
+    problem = await failover.check_backup(state, name, provider)
+    state.backup_ready[(name, provider)] = (now or datetime.now(UTC), problem)
     return problem
 
 
-async def check_gcore_readiness(state: State, now: datetime | None = None) -> None:
-    """A drill without DNS changes: for each domain prepared on Gcore and still on Cloudflare, check
-    that the backup would work, so a broken token, certificate or origin shows up before a match."""
+async def check_backup_readiness(state: State, now: datetime | None = None) -> None:
+    """A drill without DNS changes: for each backup CDN a domain is prepared on and not served by,
+    check that it would work, so a broken token, certificate or origin shows up before a match."""
     now = now or datetime.now(UTC)
     for view in state.views():
         cfg = state.inventory.domains[view.name]
-        key = f"gcore_ready:{view.name}"
-        if not cfg.gcore_resource_id or not view.gcore_ready or view.status == "gcore":
-            alerts.clear(state, key, now=now)  # not prepared, or on Gcore (watch_gcore covers it)
-            state.gcore_ready.pop(view.name, None)
-            continue
-        problem = await check_gcore_ready(state, view.name, now)
-        if problem:
-            alerts.problem(state, key, tn("Gcore could not serve {domain} if it had to switch now: {problem}",
-                                          domain=view.name, problem=problem),
-                           domain=view.name, after=timedelta(seconds=GCORE_READY_RETRY - 60), now=now)
-        else:
-            alerts.clear(state, key, lambda lasted, name=view.name: tn(
-                "Gcore is ready to serve {domain} again (it was failing for {minutes} min)", domain=name,
-                minutes=alerts.minutes(lasted)), domain=view.name, now=now)
-
+        ready = failover.ready_backups(cfg)
+        for provider in backups.BACKUPS:
+            key = f"{provider}_ready:{view.name}"
+            if provider not in ready or view.status == provider:
+                alerts.clear(state, key, now=now)  # not prepared, or serving it (watch_backups covers it)
+                state.backup_ready.pop((view.name, provider), None)
+                continue
+            cdn = backups.label(provider)
+            problem = await check_backup_ready(state, view.name, provider, now)
+            if problem:
+                alerts.problem(state, key, tn("{cdn} could not serve {domain} if it had to switch now: {problem}",
+                                              cdn=cdn, domain=view.name, problem=problem),
+                               domain=view.name, after=timedelta(seconds=BACKUP_READY_RETRY - 60), now=now)
+            else:
+                alerts.clear(state, key, lambda lasted, name=view.name, cdn=cdn: tn(
+                    "{cdn} is ready to serve {domain} again (it was failing for {minutes} min)", cdn=cdn, domain=name,
+                    minutes=alerts.minutes(lasted)), domain=view.name, now=now)

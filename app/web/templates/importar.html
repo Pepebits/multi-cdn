@@ -33,7 +33,7 @@
     <input type="hidden" name="cuenta" value="{{ cuenta }}">
     <fieldset class="card__body plain">
       <legend class="visually-hidden">{{ _('Records to watch') }}</legend>
-      <p class="help" style="margin-top:0">{{ m.icon('info') }} {{ _m('Records proxied by Cloudflare are preselected. The content of the records is not shown because it may be the origin IP. The ones marked as <strong>Cloudflare Tunnel</strong> have no origin IP: Gcore will not be able to use them as backup without publishing the origin by IP.') }}</p>
+      <p class="help" style="margin-top:0">{{ m.icon('info') }} {{ _m('Records proxied by Cloudflare are preselected. The content of the records is not shown because it may be the origin IP. The ones marked as <strong>Cloudflare Tunnel</strong> have no origin IP: a backup CDN will not be able to serve them without publishing the origin by IP.') }}</p>
       <ul class="checklist">
         {% for r in records %}
         <li>

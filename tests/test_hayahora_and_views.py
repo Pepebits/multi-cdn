@@ -56,7 +56,7 @@ def test_domain_view_flags_origin_exposure_and_isp_rows():
     assert rows["Movistar"] == "blocked"
     assert rows["Digi"] == "free"
     assert rows["Orange"] == "nodata"
-    assert not view.gcore_ready
+    assert not view.backup_ready and view.switch_targets == []
 
 
 def test_tunnel_hostname_is_labelled_and_warned():
@@ -66,7 +66,7 @@ def test_tunnel_hostname_is_labelled_and_warned():
     view = build_domain("example.com", domain, res, None)
     assert view.hosts[0].provider_label == "Cloudflare Tunnel"
     assert "Cloudflare Tunnel" in view.hosts[0].dns_text
-    assert any("Tunnel" in a and "Gcore" in a for a in view.alerts)
+    assert any("Tunnel" in a and "CDN de respaldo" in a for a in view.alerts)
 
 
 def test_excluded_hostnames_do_not_make_status_mixed():

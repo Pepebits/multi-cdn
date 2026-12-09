@@ -2,11 +2,11 @@
 
 import asyncio
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app import error_reporting, gcore_setup
+from app import backup_setup, certs, error_reporting
 from app.db import EventStore
 from app.engine import failover
 from app.providers import gcore
@@ -61,7 +61,7 @@ def test_engine_last_error_is_scrubbed(make_client, monkeypatch):
     client = make_client(ORIGIN_VPS1_IPV4=ORIGIN)
     state = client.app.state.mc
     cf_id = state.creds.add("cloudflare", "CF", "cf-token-123456")
-    state.store.set_credentials("example.com", cf_id, None)
+    state.store.set_credentials("example.com", cf_id)
     state.store.set_gcore("example.com", 33, 22, (T0 + timedelta(days=80)).isoformat(), "cl-test.gcorecdn.com",
                           ["example.com", "www.example.com"])
     state.reload()
@@ -69,7 +69,7 @@ def test_engine_last_error_is_scrubbed(make_client, monkeypatch):
     state.resolutions = {h: Resolution(h, ("188.114.96.5",), None, "cloudflare") for h in ("example.com", "www.example.com")}
     state.dns_checked_at = state.cf_sync_at = T0
 
-    async def broken(state_, name):
+    async def broken(state_, name, provider):
         return f"origin {ORIGIN} refused the connection"
     monkeypatch.setattr(failover, "check_backup", broken)
     state.feed = feed(True)
@@ -84,16 +84,21 @@ def test_prepare_domain_error_is_scrubbed(make_client, monkeypatch):
     state = client.app.state.mc
 
     async def account_cname(token): return "cl-test.gcorecdn.com"
+    async def verify_token(token): return True, "API key valid"
     async def ensure_origin_group(token, name, ip):
         raise RuntimeError(f'Gcore rejected the origin creation (HTTP 400): {{"source": "{ip}:443"}}')
+    async def issue(cert_name, hostnames, cf_token, log):
+        return certs.IssuedCert("FULLCHAIN", "KEY", datetime.now(UTC) + timedelta(days=90), hostnames)
     monkeypatch.setattr(gcore, "account_cname", account_cname)
+    monkeypatch.setattr(gcore, "verify_token", verify_token)
     monkeypatch.setattr(gcore, "ensure_origin_group", ensure_origin_group)
+    monkeypatch.setattr(certs, "issue", issue)
     cf_id = state.creds.add("cloudflare", "CF", "cf-token-123456")
     gc_id = state.creds.add("gcore", "GC", "gc-token-123456")
-    state.store.set_credentials("example.com", cf_id, gc_id)
+    state.store.set_credentials("example.com", cf_id, {"gcore": gc_id})
     state.reload()
-    job = gcore_setup.Job("example.com")
-    asyncio.run(gcore_setup.prepare_domain(state, "example.com", job))
+    job = backup_setup.Job("example.com")
+    asyncio.run(backup_setup.prepare_domain(state, "example.com", job))
     assert not job.ok and "[origin IP]" in job.lines[-1][1]
     assert all(ORIGIN not in text for _level, text in job.lines)
     assert all(ORIGIN not in e.summary for e in state.events.list(limit=20))

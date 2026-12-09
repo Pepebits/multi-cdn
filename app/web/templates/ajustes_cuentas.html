@@ -99,10 +99,18 @@
           <li>{{ _("Copy it when it is shown: Gcore does not show it again. One token per Gcore account.") }}</li>
         </ol>
       </details>
+      <details class="help-box">
+        <summary><span class="if-closed">{{ m.icon('info') }} {{ _("How to create the Fastly token") }}</span><span class="if-open">{{ _("Hide instructions") }}</span></summary>
+        <ol>
+          <li>{{ _m("Fastly → Account → <strong>API tokens</strong> → <strong>Create automation token</strong>.") }}</li>
+          <li>{{ _m("Role <strong>Engineer</strong>, with <strong>TLS management</strong>; scope <strong>Global</strong> and <strong>All services</strong>: the panel creates one service per domain and uploads its certificate.") }}</li>
+          <li>{{ _m("Expiration: <strong>Never</strong>, or a date you note down: an expired token stops the switches to Fastly.") }}</li>
+        </ol>
+      </details>
       <div class="form-grid">
         <div>
           <label for="provider">{{ _("Provider") }}</label>
-          <select id="provider" name="provider">{% for k, v in providers.items() %}<option value="{{ k }}" data-placeholder="{{ {'cloudflare': _('Personal Cloudflare'), 'gcore': _('Main Gcore')}.get(k, v) }}">{{ v }}</option>{% endfor %}</select>
+          <select id="provider" name="provider">{% for k, v in providers.items() %}<option value="{{ k }}" data-placeholder="{{ {'cloudflare': _('Personal Cloudflare'), 'gcore': _('Main Gcore'), 'fastly': _('Main Fastly')}.get(k, v) }}">{{ v }}</option>{% endfor %}</select>
         </div>
         <div>
           <label for="label">{{ _("Name") }}</label>
@@ -110,6 +118,7 @@
           <p id="label-help" class="help">
             <span data-provider-help="cloudflare">{{ _("To tell it apart: Cloudflare account, client or domain.") }}</span>
             <span data-provider-help="gcore" hidden>{{ _("To tell it apart: Gcore account or client.") }}</span>
+            <span data-provider-help="fastly" hidden>{{ _("To tell it apart: Fastly account or client.") }}</span>
           </p>
         </div>
         <div>
@@ -118,11 +127,12 @@
           <p id="secret-help" class="help">
             <span data-provider-help="cloudflare">{{ _m("API token (not the Global API Key) with <strong>Zone · Zone · Read</strong> and <strong>Zone · DNS · Edit</strong> permissions, limited to your zones. It is verified when saved.") }}</span>
             <span data-provider-help="gcore" hidden>{{ _m("Permanent Gcore API token (Profile → API tokens → Create token) with the <strong>Administrators</strong> or <strong>Engineers</strong> role, to create origins, certificates and CDN resources. It is verified when saved.") }}</span>
+            <span data-provider-help="fastly" hidden>{{ _m("Fastly automation token with the <strong>Engineer</strong> role, TLS management and global scope over all services. It is verified when saved.") }}</span>
           </p>
         </div>
       </div>
     </div>
-    <div class="card__foot actions-end">{{ m.more("nueva-cuenta-help", _m("Saved encrypted in the database and never shown again. A token in <code>CLOUDFLARE_API_TOKEN</code> or <code>GCORE_API_TOKEN</code> of config/secrets.env is imported at startup as its own credential, and replacing or deleting that credential here updates the file too.")) }}
+    <div class="card__foot actions-end">{{ m.more("nueva-cuenta-help", _m("Saved encrypted in the database and never shown again. A token in <code>CLOUDFLARE_API_TOKEN</code>, <code>GCORE_API_TOKEN</code> or <code>FASTLY_API_TOKEN</code> of config/secrets.env is imported at startup as its own credential, and replacing or deleting that credential here updates the file too.")) }}
       <button class="btn btn--primary" type="submit">{{ m.icon('plus') }} {{ _("Save and verify") }}</button>
     </div>
   </form>

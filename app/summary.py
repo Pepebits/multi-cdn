@@ -1,5 +1,5 @@
 """Weekly summary: every Monday morning, one message with the last 7 days per domain (block
-episodes, time unprotected, time on Gcore, switches), the mass-block hours and the problems still
+episodes, time unprotected, time on a backup CDN, switches), the mass-block hours and the problems still
 open. Sent like any alert (Telegram and email) and kept in the history. On/off in Settings →
 Notifications ("weekly_summary").
 """
@@ -46,7 +46,7 @@ def build(state, now: datetime) -> tuple[str, list[str]]:
         if dp.blocks:
             parts.append(tn("{time} unprotected", time=stats.fmt_duration(dp.exposed_total)))
         if dp.gcore_time:
-            parts.append(tn("{time} on Gcore", time=stats.fmt_duration(dp.gcore_time)))
+            parts.append(tn("{time} on a backup CDN", time=stats.fmt_duration(dp.gcore_time)))
         if switches := dp.switches_auto + dp.switches_manual:
             parts.append(tnn("{n} switch ({auto} automatic)", "{n} switches ({auto} automatic)", switches,
                              auto=dp.switches_auto))

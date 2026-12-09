@@ -9,7 +9,7 @@
   <span class="live" aria-hidden="true"></span>
   {{ m.icon('alert') }}
   <strong>{{ _('Origin exposed.') }}</strong>
-  <span>{{ _('A hostname resolves to the server IP without going through a CDN: return to Cloudflare or switch to Gcore below.') }}</span>
+  <span>{{ _('A hostname resolves to the server IP without going through a CDN: return to Cloudflare or switch to a backup CDN below.') }}</span>
 </div>
 {% endif %}
 {% endblock %}
@@ -44,59 +44,64 @@
       {% endif %}
     </div>
     {% set fo_hosts = d.hosts|selectattr('failover')|list %}
-    {% set all_on_gcore = fo_hosts and fo_hosts|rejectattr('provider', 'equalto', 'gcore')|list|length == 0 %}
+    {% set on_backup = d.status in BACKUPS %}
     {% if d.status == 'origin' %}
-    <p class="notice notice--error" style="margin:0">{{ m.icon('alert') }} {{ _('To hide the origin again use either action: Return to Cloudflare restores the proxy, Switch to Gcore puts it behind the backup CDN.') }}</p>
+    <p class="notice notice--error" style="margin:0">{{ m.icon('alert') }} {{ _('To hide the origin again use either action: Return to Cloudflare restores the proxy, switching to a backup CDN puts it behind that CDN.') }}</p>
     {% endif %}
     <div class="row">
       {% if d.status != 'cloudflare' and d.status != 'unknown' %}
-      <button class="btn{{ ' btn--primary' if all_on_gcore else '' }}" type="button" data-open="volver">{{ m.icon('refresh') }}{{ _('Return to Cloudflare…') }}</button>
+      <button class="btn{{ ' btn--primary' if on_backup else '' }}" type="button" data-open="volver">{{ m.icon('refresh') }}{{ _('Return to Cloudflare…') }}</button>
       {% endif %}
-      {% if d.gcore_ready and all_on_gcore %}
-      <button class="btn" type="button" aria-disabled="true" aria-describedby="ya-en-gcore">{{ m.icon('switch') }}{{ _('Switch to Gcore…') }}</button>
-      <p id="ya-en-gcore" class="muted" style="margin:0;align-self:center">{{ _('Already served by Gcore.') }}</p>
-      {% elif d.gcore_ready %}
-      <button class="btn btn--primary" type="button" data-open="confirmar">{{ m.icon('switch') }}{{ _('Switch to Gcore…') }}</button>
+      {% for key in d.switch_targets %}
+      {% if d.status == key %}
+      <button class="btn" type="button" aria-disabled="true" aria-describedby="ya-en-{{ key }}">{{ m.icon('switch') }}{{ _('Switch to {cdn}…', cdn=cdn_label(key)) }}</button>
+      <p id="ya-en-{{ key }}" class="muted" style="margin:0;align-self:center">{{ _('Already served by {cdn}.', cdn=cdn_label(key)) }}</p>
       {% else %}
-      <button class="btn" type="button" aria-disabled="true" aria-describedby="gcore-pendiente">{{ m.icon('switch') }}{{ _('Switch to Gcore…') }}</button>
-      <p id="gcore-pendiente" class="muted" style="margin:0;align-self:center">{{ _('Enter the Gcore target of each hostname in the table below to enable the switch.') }}</p>
+      <button class="btn{{ ' btn--primary' if loop.first and not on_backup else '' }}" type="button" data-open="confirmar-{{ key }}">{{ m.icon('switch') }}{{ _('Switch to {cdn}…', cdn=cdn_label(key)) }}</button>
       {% endif %}
+      {% else %}
+      <button class="btn" type="button" aria-disabled="true" aria-describedby="respaldo-pendiente">{{ m.icon('switch') }}{{ _('Switch to a backup CDN…') }}</button>
+      <p id="respaldo-pendiente" class="muted" style="margin:0;align-self:center">{{ _('Prepare it on a backup CDN below, or enter the target of each hostname in the table, to enable the switch.') }}</p>
+      {% endfor %}
     </div>
   </div>
 </section>
 
 {% import "_status_widgets.html" as widgets %}{{ widgets.domain_timeline(tl, dry_run) }}
 
-<section class="card" aria-labelledby="gcore-titulo" id="gcore">
+{% set origin_ok = (cfg.hostnames and inventory_servers[cfg.hostnames[0].server]) %}
+{% for b in backup_cards %}
+{% set mine = job and job.provider == b.key %}
+<section class="card" aria-labelledby="{{ b.key }}-titulo" id="{{ b.key }}">
   <div class="card__head">
-    <h2 id="gcore-titulo">{{ m.icon('cloud') }} {{ _('Gcore backup') }}</h2>
-    {% if cfg.gcore_resource_id %}<span class="pill pill--free">{{ _('Prepared') }}</span>{% else %}<span class="pill pill--nodata">{{ _('Not prepared') }}</span>{% endif %}
+    <h2 id="{{ b.key }}-titulo">{{ m.icon('cloud') }} {{ _('{cdn} backup', cdn=b.label) }}</h2>
+    <span>{% if b.auto %}<span class="pill pill--neutral">{{ _('Automatic: option {n}', n=b.position) }}</span> {% endif %}{% if b.prepared %}<span class="pill pill--free">{{ _('Prepared') }}</span>{% else %}<span class="pill pill--nodata">{{ _('Not prepared') }}</span>{% endif %}</span>
   </div>
   <div class="card__body stack-gap">
-    {% set origin_ok = (cfg.hostnames and inventory_servers[cfg.hostnames[0].server]) %}
     <ul class="checks">
-      <li><span>{{ _('Gcore credential assigned') }}</span><span class="pill {{ 'pill--free' if cfg.gcore_credential else 'pill--blocked' }}">{{ _('Yes') if cfg.gcore_credential else _('Missing') }}</span></li>
+      <li><span>{{ _('{cdn} credential assigned', cdn=b.label) }}</span><span class="pill {{ 'pill--free' if b.entry and b.entry.credential else 'pill--blocked' }}">{{ _('Yes') if b.entry and b.entry.credential else _('Missing') }}</span></li>
       <li><span>{{ _('Cloudflare credential (for the DNS-01 certificate)') }}</span><span class="pill {{ 'pill--free' if cfg.cloudflare_credential else 'pill--blocked' }}">{{ _('Yes') if cfg.cloudflare_credential else _('Missing') }}</span></li>
       <li><span>{{ _('Server origin IP') }}</span><span class="pill {{ 'pill--free' if origin_ok else 'pill--blocked' }}">{{ _('Registered') if origin_ok else _('Missing') }}</span></li>
     </ul>
-    {% if cfg.gcore_resource_id %}
+    {% if b.prepared %}
     <dl class="kv">
-      <div><dt>{{ _('CDN resource') }}</dt><dd>{{ cfg.gcore_resource_id }}</dd></div>
-      <div><dt>{{ _('DNS target') }}</dt><dd>{{ cfg.hostnames|map(attribute='gcore_target')|select|first|default('—') }}</dd></div>
-      <div><dt>{{ _('Certificate') }}</dt><dd>{{ _m('valid until {date}', date=cert_until|day) }}</dd></div>
-      <div><dt>{{ _('Automatic renewal') }}</dt><dd>{{ _m('from {date} (30 days before expiry)', date=renew_from|day) if renew_from else '—' }}</dd></div>
-      <div><dt>{{ _('Last readiness check') }}</dt><dd>{% if ready_check %}{{ ready_check[0]|when }} · {% if ready_check[1] %}<span class="pill pill--blocked">{{ _('Failing') }}</span> {{ ready_check[1] }}{% else %}<span class="pill pill--free">{{ _('Ready') }}</span>{% endif %}{% else %}{{ _('every 6 h while it is on Cloudflare') }}{% endif %}</dd></div>
+      <div><dt>{{ _('CDN resource') }}</dt><dd class="mono">{{ b.entry.resource_id }}</dd></div>
+      <div><dt>{{ _('DNS target') }}</dt><dd class="mono">{{ b.target or '—' }}</dd></div>
+      <div><dt>{{ _('Certificate') }}</dt><dd>{{ _m('valid until {date}', date=b.cert_until|day) if b.cert_until else '—' }}</dd></div>
+      <div><dt>{{ _('Automatic renewal') }}</dt><dd>{{ _m('from {date} (30 days before expiry)', date=b.renew_from|day) if b.renew_from else '—' }}</dd></div>
+      <div><dt>{{ _('Last readiness check') }}</dt><dd>{% if b.ready_check %}{{ b.ready_check[0]|when }} · {% if b.ready_check[1] %}<span class="pill pill--blocked">{{ _('Failing') }}</span> {{ b.ready_check[1] }}{% else %}<span class="pill pill--free">{{ _('Ready') }}</span>{% endif %}{% else %}{{ _('every 6 h while it is on Cloudflare') }}{% endif %}</dd></div>
     </dl>
     {% endif %}
-    <p class="help" style="margin:0">{{ m.icon('info') }} {{ _m("Creates or updates on Gcore the origin, the certificate (Let's Encrypt via DNS-01 on Cloudflare) and the CDN resource. <strong>It does not change the public DNS</strong>: the domain stays on Cloudflare until you switch.") }}</p>
-    <form method="post" action="/dominios/{{ d.name }}/gcore/preparar" class="actions-end">{{ csrf_field() }}
-      {% if cfg.gcore_resource_id %}<button class="btn" type="submit" formaction="/dominios/{{ d.name }}/gcore/comprobar" title="{{ _('Checks that Gcore would serve it now, without changing DNS') }}">{{ m.icon('check') }}{{ _('Check Gcore now') }}</button>{% endif %}
+    <p class="help" style="margin:0">{{ m.icon('info') }} {{ _m("Creates or updates on {cdn} the origin, the certificate (Let's Encrypt via DNS-01 on Cloudflare) and the CDN resource. <strong>It does not change the public DNS</strong>: the domain stays on Cloudflare until you switch.", cdn=b.label) }}</p>
+    {% if b.key == 'fastly' %}<p class="help" style="margin:0">{{ m.icon('info') }} {{ _m("Before the first preparation, add Fastly to the origin firewall (<code>INCLUDE_FASTLY=1</code>) and regenerate the Caddy file with its secret (<code>origin-secrets --caddy</code>): until then the origin rejects Fastly. WebSockets do not go through Fastly.") }}</p>{% endif %}
+    <form method="post" action="/dominios/{{ d.name }}/respaldo/{{ b.key }}/preparar" class="actions-end">{{ csrf_field() }}
+      {% if b.prepared %}<button class="btn" type="submit" formaction="/dominios/{{ d.name }}/respaldo/{{ b.key }}/comprobar" title="{{ _('Checks that {cdn} would serve it now, without changing DNS', cdn=b.label) }}">{{ m.icon('check') }}{{ _('Check {cdn} now', cdn=b.label) }}</button>{% endif %}
       <button class="btn btn--primary" type="submit" {% if job and not job.done %}disabled{% endif %}>
-        {% if job and not job.done %}{{ m.icon('clock') }}{{ _('Preparing…') }}{% else %}{{ m.icon('refresh' if cfg.gcore_resource_id else 'wrench') }}{{ _('Update on Gcore') if cfg.gcore_resource_id else _('Prepare on Gcore') }}{% endif %}
+        {% if mine and not job.done %}{{ m.icon('clock') }}{{ _('Preparing…') }}{% else %}{{ m.icon('refresh' if b.prepared else 'wrench') }}{{ _('Update on {cdn}', cdn=b.label) if b.prepared else _('Prepare on {cdn}', cdn=b.label) }}{% endif %}
       </button>
     </form>
-    {% if job %}
-    <div class="joblog" role="log" aria-live="polite" aria-label="{{ _('Progress of the Gcore preparation') }}" {% if not job.done %}data-running{% endif %}>
+    {% if mine %}
+    <div class="joblog" role="log" aria-live="polite" aria-label="{{ _('Progress of the {cdn} preparation', cdn=b.label) }}" {% if not job.done %}data-running{% endif %}>
       <ol>
         {% for level, text in job.lines %}<li class="joblog__{{ level }}"><span class="visually-hidden">{{ {'error': _('Error: '), 'warn': _('Warning: '), 'ok': _('OK: ')}.get(level, '') }}</span>{{ text }}</li>{% endfor %}
         {% if not job.done %}<li class="joblog__info">{{ _('In progress…') }}</li>{% endif %}
@@ -105,14 +110,17 @@
     {% endif %}
   </div>
 </section>
+{% endfor %}
 
 <section class="card" aria-labelledby="cabecera-titulo" id="cabecera">
   <div class="card__head"><h2 id="cabecera-titulo">{{ m.icon('lock') }} {{ _('Secret header to the origin') }}</h2></div>
   <div class="card__body stack-gap">
-    <p class="help" style="margin:0">{{ m.icon('info') }} {{ _m('Each CDN adds <code>X-Origin-Auth</code> with its own secret to the requests that reach the server. When both are up to date, Caddy can reject everything that does not carry it (see <code>deploy/README.md</code>): that way not even another Cloudflare or Gcore account can reach your origin.') }}</p>
+    <p class="help" style="margin:0">{{ m.icon('info') }} {{ _m('Each CDN adds <code>X-Origin-Auth</code> with its own secret to the requests that reach the server. When all of them are up to date, Caddy can reject everything that does not carry it (see <code>deploy/README.md</code>): that way not even another account on the same CDN can reach your origin.') }}</p>
     <ul class="checks">
       <li><span>{{ _('Cloudflare (zone transform rule)') }}</span><span class="pill pill--{{ origin_header.cloudflare[0] }}">{{ origin_header.cloudflare[1] }}</span></li>
-      <li><span>{{ _('Gcore (CDN resource header; applied with “{action}”)', action=_('Update on Gcore') if cfg.gcore_resource_id else _('Prepare on Gcore')) }}</span><span class="pill pill--{{ origin_header.gcore[0] }}">{{ origin_header.gcore[1] }}</span></li>
+      {% for b in backup_cards %}
+      <li><span>{{ _('{cdn} (CDN resource header; applied with “{action}”)', cdn=b.label, action=_('Update on {cdn}', cdn=b.label) if b.prepared else _('Prepare on {cdn}', cdn=b.label)) }}</span><span class="pill pill--{{ origin_header[b.key][0] }}">{{ origin_header[b.key][1] }}</span></li>
+      {% endfor %}
     </ul>
     <form method="post" action="/dominios/{{ d.name }}/origen/cloudflare" class="actions-end">{{ csrf_field() }}
       <button class="btn {{ 'btn--primary' if origin_header.cloudflare[0] != 'free' else '' }}" type="submit" {% if not cfg.cloudflare_credential %}disabled{% endif %}>{{ m.icon('shield') }}{{ _('Apply on Cloudflare') }}</button>
@@ -163,13 +171,13 @@
     <div class="table-wrap" role="region" tabindex="0" aria-label="{{ _('Hostnames table, scrollable') }}">
       <table class="stack">
         <caption class="visually-hidden">{{ _('Hostnames of the domain, their public DNS and their backup configuration') }}</caption>
-        <thead><tr><th scope="col">Hostname</th><th scope="col">{{ _('Served by') }}</th><th scope="col">{{ _('Public DNS') }}</th><th scope="col">{{ _('Server') }}</th><th scope="col">{{ _('Gcore target') }}</th><th scope="col">{{ _('Switch') }}</th><th scope="col"><span class="visually-hidden">{{ _('Actions') }}</span></th></tr></thead>
+        <thead><tr><th scope="col">Hostname</th><th scope="col">{{ _('Served by') }}</th><th scope="col">{{ _('Public DNS') }}</th><th scope="col">{{ _('Server') }}</th>{% for key, b in BACKUPS.items() %}<th scope="col">{{ _('{cdn} target', cdn=b.label) }}</th>{% endfor %}<th scope="col">{{ _('Switch') }}</th><th scope="col"><span class="visually-hidden">{{ _('Actions') }}</span></th></tr></thead>
         <tbody>
           {% for h in d.hosts %}
           {% set c = cfg.hostnames[loop.index0] %}
           <tr>
             <th scope="row" class="mono">{{ h.name }}{% if c.cloudflare_record_id %}<br><span class="muted">{{ _('CF record linked') }}</span>{% endif %}</th>
-            <td data-label="{{ _('Served by') }}"><span class="pill {{ 'pill--free' if h.provider == 'cloudflare' else ('pill--backup' if h.provider == 'gcore' else ('pill--blocked' if h.provider == 'origin' else 'pill--nodata')) }}">{{ h.provider_label }}</span></td>
+            <td data-label="{{ _('Served by') }}"><span class="pill {{ 'pill--free' if h.provider == 'cloudflare' else ('pill--backup' if h.provider in BACKUPS else ('pill--blocked' if h.provider == 'origin' else 'pill--nodata')) }}">{{ h.provider_label }}</span></td>
             <td class="mono" data-label="{{ _('Public DNS') }}">{{ h.dns_text }}</td>
             <td data-label="{{ _('Server') }}">
               <label class="visually-hidden" for="srv-{{ loop.index }}">{{ _('Server for {host}', host=h.name) }}</label>
@@ -177,13 +185,16 @@
                 {% for sid in servers %}<option value="{{ sid }}" {% if sid == c.server %}selected{% endif %}>{{ sid }}</option>{% endfor %}
               </select>
             </td>
-            <td data-label="{{ _('Gcore target') }}">
-              <label class="visually-hidden" for="gc-{{ loop.index }}">{{ _('Gcore target for {host}', host=h.name) }}</label>
-              <input id="gc-{{ loop.index }}" type="text" name="gcore:{{ h.name }}" value="{{ c.gcore_target or '' }}" placeholder="cl-xxxx.gcorecdn.com" autocomplete="off" spellcheck="false">
+            {% set row = loop.index %}
+            {% for key, b in BACKUPS.items() %}
+            <td data-label="{{ _('{cdn} target', cdn=b.label) }}">
+              <label class="visually-hidden" for="{{ key }}-{{ row }}">{{ _('{cdn} target for {host}', cdn=b.label, host=h.name) }}</label>
+              <input id="{{ key }}-{{ row }}" type="text" name="target:{{ key }}:{{ h.name }}" value="{{ c.targets.get(key, '') }}" placeholder="{{ {'gcore': 'cl-xxxx.gcorecdn.com', 'fastly': 'x.sni.global.fastly.net'}.get(key, '') }}" autocomplete="off" spellcheck="false">
             </td>
+            {% endfor %}
             <td data-label="{{ _('Switch') }}">
               <input id="fo-{{ loop.index }}" type="checkbox" name="failover:{{ h.name }}" value="1" {% if c.failover %}checked{% endif %} aria-describedby="fo-help">
-              <label class="inline" for="fo-{{ loop.index }}">{{ _('Yes') }}<span class="visually-hidden">{{ _(', switch {host} to Gcore', host=h.name) }}</span></label>
+              <label class="inline" for="fo-{{ loop.index }}">{{ _('Yes') }}<span class="visually-hidden">{{ _(', switch {host} to a backup CDN', host=h.name) }}</span></label>
             </td>
             <td class="actions-cell">
               <button class="btn btn--danger btn--sm" type="button" data-open="quitar-host-{{ loop.index }}"
@@ -240,13 +251,15 @@
       </select>
       <p id="cfcred-help" class="help">{{ _("The one with access to this domain's zone.") }} <a href="/ajustes/cuentas">{{ _('Manage') }}</a></p>
     </div>
+    {% for b in backup_cards %}
     <div>
-      <label for="gcore_credential">{{ _('Gcore credential') }}</label>
-      <select id="gcore_credential" name="gcore_credential">
+      <label for="credential-{{ b.key }}">{{ _('{cdn} credential', cdn=b.label) }}</label>
+      <select id="credential-{{ b.key }}" name="credential:{{ b.key }}">
         <option value="">{{ _('Unassigned') }}</option>
-        {% for c in gc_creds %}<option value="{{ c.id }}" {% if cfg.gcore_credential == c.id %}selected{% endif %}>{{ c.label }} ({{ c.hint }})</option>{% endfor %}
+        {% for c in b.credentials %}<option value="{{ c.id }}" {% if b.entry and b.entry.credential == c.id %}selected{% endif %}>{{ c.label }} ({{ c.hint }})</option>{% endfor %}
       </select>
     </div>
+    {% endfor %}
     <div>
       <label for="zone_id">{{ _('Cloudflare zone ID') }}</label>
       <input id="zone_id" type="text" name="zone_id" value="{{ cfg.zone_id or '' }}" autocomplete="off" spellcheck="false" aria-describedby="zone-help">
@@ -265,29 +278,30 @@
 <section class="card" aria-labelledby="eliminar">
   <div class="card__head"><h2 id="eliminar">{{ m.icon('trash') }} {{ _('Delete domain') }}</h2></div>
   <div class="card__body row">
-    <p style="margin:0;flex:1">{{ _('The controller will stop watching this domain. First you choose whether it stays on Cloudflare, on Gcore or unchanged.') }}</p>
+    <p style="margin:0;flex:1">{{ _('The controller will stop watching this domain. First you choose whether it stays on Cloudflare, on a backup CDN or unchanged.') }}</p>
     <button class="btn btn--danger" type="button" data-open="del-0">{{ m.icon('trash') }}{{ _('Delete…') }}</button>
   </div>
 </section>
 {{ m.delete_dialog(d, 0, dry_run) }}
 
-{% if d.gcore_ready %}
-<dialog id="confirmar" aria-labelledby="confirmar-titulo">
+{% for key in d.switch_targets %}
+{% set cdn = cdn_label(key) %}
+<dialog id="confirmar-{{ key }}" aria-labelledby="confirmar-{{ key }}-titulo">
   <form method="post" action="/dominios/{{ d.name }}/cambiar">{{ csrf_field() }}
-    <input type="hidden" name="target" value="gcore">
+    <input type="hidden" name="target" value="{{ key }}">
     <div class="dialog__head">
-      <h2 id="confirmar-titulo">{{ m.icon('switch') }} {{ _('Switch {domain} to Gcore', domain=d.name) }}</h2>
+      <h2 id="confirmar-{{ key }}-titulo">{{ m.icon('switch') }} {{ _('Switch {domain} to {cdn}', domain=d.name, cdn=cdn) }}</h2>
       <button class="btn" type="button" data-close aria-label="{{ _('Close') }}">✕</button>
     </div>
     <div class="dialog__body">
-      <p style="margin:0">{{ _('The hostnames will resolve to Gcore. Anyone with the DNS cached may take up to 5 minutes to switch.') }}</p>
+      <p style="margin:0">{{ _('The hostnames will resolve to {cdn}. Anyone with the DNS cached may take up to 5 minutes to switch.', cdn=cdn) }}</p>
       <div class="table-wrap" role="region" tabindex="0" aria-label="{{ _('DNS changes table, scrollable') }}">
         <table class="stack">
           <caption>{{ _('DNS changes') }}</caption>
           <thead><tr><th scope="col">Hostname</th><th scope="col">{{ _('Now') }}</th><th scope="col">{{ _('After') }}</th></tr></thead>
           <tbody>
             {% for h in d.hosts %}
-            <tr><th scope="row" class="mono">{{ h.name }}</th><td class="mono" data-label="{{ _('Now') }}">{{ h.dns_text }}</td><td class="mono" data-label="{{ _('After') }}">{% if h.failover %}CNAME → {{ h.gcore_target }} · TTL 60{% else %}{{ _('no changes (excluded)') }}{% endif %}</td></tr>
+            <tr><th scope="row" class="mono">{{ h.name }}</th><td class="mono" data-label="{{ _('Now') }}">{{ h.dns_text }}</td><td class="mono" data-label="{{ _('After') }}">{% if h.failover %}CNAME → {{ h.targets.get(key) }} · TTL 60{% else %}{{ _('no changes (excluded)') }}{% endif %}</td></tr>
             {% endfor %}
           </tbody>
         </table>
@@ -295,17 +309,17 @@
       <p class="notice notice--ok" style="margin:0">{{ m.icon('check') }} {{ _('MX, TXT and other non-web records are not modified.') }}</p>
       {% if dry_run %}<p class="notice notice--warn" style="margin:0">{{ m.icon('alert') }} {{ _('Dry run: the switch will be recorded but not applied on Cloudflare.') }}</p>{% endif %}
       <div>
-        <label for="confirm">{{ _m('Type <span class="mono">{domain}</span> to confirm', domain=d.name) }}</label>
-        <input id="confirm" name="confirm" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" inputmode="url" spellcheck="false" required autofocus data-expected="{{ d.name }}">
+        <label for="confirm-{{ key }}">{{ _m('Type <span class="mono">{domain}</span> to confirm', domain=d.name) }}</label>
+        <input id="confirm-{{ key }}" name="confirm" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" inputmode="url" spellcheck="false" required autofocus data-expected="{{ d.name }}">
       </div>
     </div>
     <div class="dialog__foot">
       <button class="btn" type="button" data-close>{{ _('Cancel') }}</button>
-      <button class="btn btn--primary" type="submit" data-submit disabled>{{ m.icon('switch') }}{{ _('Switch to Gcore') }}</button>
+      <button class="btn btn--primary" type="submit" data-submit disabled>{{ m.icon('switch') }}{{ _('Switch to {cdn}', cdn=cdn) }}</button>
     </div>
   </form>
 </dialog>
-{% endif %}
+{% endfor %}
 <dialog id="volver" aria-labelledby="volver-titulo">
   <form method="post" action="/dominios/{{ d.name }}/volver">{{ csrf_field() }}
     <div class="dialog__head">

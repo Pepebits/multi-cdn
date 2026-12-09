@@ -12,6 +12,7 @@ import yaml
 
 from .config import Domain, DomainBackup, Hostname, Inventory, Server, normalize_private_address
 from .i18n import tr, trn
+from .providers import backups as backup_cdns
 from .secrets_store import SecretStore
 
 SCHEMA = """
@@ -210,10 +211,13 @@ class InventoryStore:
         self.conn.commit()
         return name
 
-    def set_credentials(self, name: str, cloudflare: int | None, gcore: int | None) -> None:
+    def set_credentials(self, name: str, cloudflare: int | None, backups: dict[str, int | None] | None = None) -> None:
+        """The domain's Cloudflare credential and, for the backup CDNs named, theirs (the others keep
+        theirs)."""
         with self.conn:
             self.conn.execute("UPDATE domains SET cloudflare_credential=? WHERE name=?", (cloudflare, name))
-            self._set_backup_credential(name, "gcore", gcore)
+            for provider, credential in (backups or {}).items():
+                self._set_backup_credential(name, provider, credential)
 
     def _set_backup_credential(self, domain: str, provider: str, credential: int | None) -> None:
         if provider == "gcore":
@@ -274,18 +278,20 @@ class InventoryStore:
         self.conn.commit()
 
     def upsert_hostname(
-        self, domain: str, hostname: str, *, server: str, gcore_target: str | None = None,
-        cloudflare_record_id: str | None = None, targets: dict[str, str] | None = None,
+        self, domain: str, hostname: str, *, server: str, cloudflare_record_id: str | None = None,
+        targets: dict[str, str | None] | None = None,
     ) -> None:
-        """targets: backup CDN key -> CNAME target (gcore_target is targets["gcore"]). Backups not
-        named keep their target."""
+        """targets: backup CDN key -> CNAME target (None or empty clears it). Backups not named
+        keep their target, so adding or re-importing a hostname does not lose them."""
         hostname = normalize_hostname(hostname)
         if hostname != domain and not hostname.endswith("." + domain):
             raise ValueError(tr("{host} does not belong to {domain}", host=hostname, domain=domain))
         if not self.conn.execute("SELECT 1 FROM servers WHERE id = ?", (server,)).fetchone():
             raise ValueError(tr("unknown server: {server}", server=server))
-        wanted: dict[str, str | None] = {"gcore": gcore_target, **(targets or {})}
-        normalized = {p: normalize_hostname(t) if t else None for p, t in wanted.items()}
+        unknown = set(targets or {}) - set(backup_cdns.BACKUPS)
+        if unknown:
+            raise ValueError(tr("unknown backup CDN: {name}", name=", ".join(sorted(unknown))))
+        normalized = {p: normalize_hostname(t) if t else None for p, t in (targets or {}).items()}
         with self.conn:
             self.conn.execute(
                 "INSERT INTO hostnames (name, domain, server, backups, cloudflare_record_id)"
@@ -304,8 +310,9 @@ class InventoryStore:
         self.conn.commit()
         return cur.rowcount > 0
 
-    def set_gcore(self, domain: str, resource_id: int, ssl_id: int, cert_not_after: str, target: str,
+    def set_gcore(self, domain: str, resource_id: int, ssl_id: int, cert_not_after: str | None, target: str,
                   hostnames: list[str]) -> None:
+        """Shortcut for set_backup("gcore", ...)."""
         self.set_backup(domain, "gcore", resource_id=resource_id, ssl_id=ssl_id, cert_not_after=cert_not_after,
                         target=target, hostnames=hostnames)
 

@@ -10,7 +10,7 @@ import pytest
 from starlette.requests import Request
 
 from app import auth as auth_mod
-from app import certs, gcore_setup, heartbeat, proxy
+from app import certs, backup_setup, heartbeat, proxy
 from app.auth import totp_at
 from app.providers import gcore
 from tests.conftest import PASSWORD, USER
@@ -220,9 +220,9 @@ def _cert(fullchain, not_after=datetime(2027, 2, 1, tzinfo=UTC)):
 
 
 def test_certificate_name_includes_date_and_chain_hash():
-    a, b = gcore_setup.certificate_name("example.com", _cert("CHAIN-A")), gcore_setup.certificate_name("example.com", _cert("CHAIN-B"))
+    a, b = backup_setup.certificate_name("example.com", _cert("CHAIN-A")), backup_setup.certificate_name("example.com", _cert("CHAIN-B"))
     assert a.startswith("multicdn-example.com-20270201-") and len(a.rsplit("-", 1)[1]) == 8
-    assert a != b and a == gcore_setup.certificate_name("example.com", _cert("CHAIN-A"))
+    assert a != b and a == backup_setup.certificate_name("example.com", _cert("CHAIN-A"))
 
 
 def test_same_certificate_is_reused_and_a_new_one_uploaded(monkeypatch):
@@ -240,7 +240,7 @@ def test_same_certificate_is_reused_and_a_new_one_uploaded(monkeypatch):
 
     def upload(chain):
         cert = _cert(chain)
-        return asyncio.run(gcore.upload_certificate("t", gcore_setup.certificate_name("example.com", cert), chain, "KEY"))
+        return asyncio.run(gcore.upload_certificate("t", backup_setup.certificate_name("example.com", cert), chain, "KEY"))
     first = upload("CHAIN-A")
     assert upload("CHAIN-A") == first and len(posts) == 1    # retried preparation: same certificate
     second = upload("CHAIN-B")                               # re-issued the same day: uploaded

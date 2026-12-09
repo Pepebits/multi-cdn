@@ -64,7 +64,7 @@ def targets(state) -> dict[str, tuple[str, str]]:
 
 
 async def check(state, now: datetime | None = None, prober=probe) -> None:
-    from .gcore_setup import origin_secret
+    from .backup_setup import origin_secret
 
     now = now or datetime.now(UTC)
     headers = {"X-Origin-Auth": origin_secret(state.secrets, "gcore")}

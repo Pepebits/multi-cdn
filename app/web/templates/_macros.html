@@ -184,20 +184,22 @@
     <div class="dialog__body">
       <p style="margin:0">{{ _('The panel will stop watching this domain. First decide where it stays served.') }}</p>
       <ul class="checks">
-        {% for h in d.hosts %}<li><span class="mono">{{ h.name }}</span><span class="pill {{ 'pill--free' if h.provider == 'cloudflare' else ('pill--backup' if h.provider == 'gcore' else ('pill--blocked' if h.provider == 'origin' else 'pill--nodata')) }}">{{ h.provider_label }}</span></li>{% endfor %}
+        {% for h in d.hosts %}<li><span class="mono">{{ h.name }}</span><span class="pill {{ 'pill--free' if h.provider == 'cloudflare' else ('pill--backup' if h.provider in BACKUPS else ('pill--blocked' if h.provider == 'origin' else 'pill--nodata')) }}">{{ h.provider_label }}</span></li>{% endfor %}
       </ul>
       <fieldset class="choice">
         <legend>{{ _('Where the domain stays') }}</legend>
         <label class="choice__opt"><input type="radio" name="dns_action" value="cloudflare" checked>
           <span><strong>{{ _('Keep it on Cloudflare') }}</strong> {{ _('(recommended)') }}<br><span class="help">{{ _('Restores, proxied, the hostnames that are not on Cloudflare.') }}</span></span></label>
-        <label class="choice__opt"><input type="radio" name="dns_action" value="gcore" {% if not d.gcore_ready %}disabled{% endif %}>
-          <span><strong>{{ _('Keep it on Gcore') }}</strong><br><span class="help">{{ _('Points every hostname to Gcore.') if d.gcore_ready else _('Not available: the domain is not prepared on Gcore.') }}</span></span></label>
+        {% for key in BACKUPS %}{% set ok = key in d.switch_targets %}
+        <label class="choice__opt"><input type="radio" name="dns_action" value="{{ key }}" {% if not ok %}disabled{% endif %}>
+          <span><strong>{{ _('Keep it on {cdn}', cdn=cdn_label(key)) }}</strong><br><span class="help">{{ _('Points every hostname to {cdn}.', cdn=cdn_label(key)) if ok else _('Not available: the domain is not prepared on {cdn}.', cdn=cdn_label(key)) }}</span></span></label>
+        {% endfor %}
         <label class="choice__opt"><input type="radio" name="dns_action" value="none">
           <span><strong>{{ _('Leave the DNS alone') }}</strong><br><span class="help">{{ _('It stays exactly as it is now.') }}</span></span></label>
       </fieldset>
-      {% if d.gcore_resource_id %}
-      <label class="choice__opt"><input type="checkbox" name="delete_gcore" value="1">
-        <span><strong>{{ _('Also delete its Gcore resource') }}</strong> {{ _('(id {id})', id=d.gcore_resource_id) }}<br><span class="help">{{ _('Irreversible. Not allowed if you choose to keep it on Gcore.') }}</span></span></label>
+      {% if d.prepared %}
+      <label class="choice__opt"><input type="checkbox" name="delete_backups" value="1">
+        <span><strong>{{ _('Also delete its resources on the backup CDNs') }}</strong> ({% for key, rid in d.prepared.items() %}{{ cdn_label(key) }} {{ rid }}{{ ', ' if not loop.last }}{% endfor %})<br><span class="help">{{ _('Irreversible. Not allowed if you choose to keep it on a backup CDN.') }}</span></span></label>
       {% endif %}
       {% if dry_run %}<p class="notice notice--warn" style="margin:0">{{ icon('alert') }} {{ _('Dry run: DNS changes are recorded but not applied.') }}</p>{% endif %}
       <div>
@@ -224,7 +226,7 @@
 
 
 {% macro status_icon(status) -%}
-{{ icon({'cloudflare': 'cloud', 'gcore': 'switch', 'origin': 'alert', 'mixed': 'alert'}.get(status, 'info')) }}
+{{ icon('switch' if status in BACKUPS else {'cloudflare': 'cloud', 'origin': 'alert', 'mixed': 'alert'}.get(status, 'info')) }}
 {%- endmacro %}
 
 {% macro auto_notice(a, name) -%}

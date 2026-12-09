@@ -18,7 +18,7 @@ from ..gcore_usage import refresh_usage
 from ..i18n import N_, tn, tr, trn
 from ..inventory_store import origin_key
 from ..providers import cloudflare as cf
-from ..providers import backups, gcore
+from ..providers import backups
 from ..secrets_store import CREDENTIALS
 from ..state import State
 from ..tasks import (
@@ -82,9 +82,9 @@ async def _check_credential(s: State, cred_id: int) -> tuple[bool, str]:
                 s.reload()
                 await refresh_cloudflare(s)
     else:
-        ok, msg = await gcore.verify_token(secret)
+        ok, msg = await backups.adapter(cred.provider).verify_token(secret)
         scope = None
-        if ok and os.environ.get("MULTICDN_OFFLINE") != "1":
+        if ok and cred.provider == "gcore" and os.environ.get("MULTICDN_OFFLINE") != "1":
             spawn(refresh_usage(s))
     s.creds.record_check(cred_id, ok, msg, scope)
     return ok, msg
@@ -233,7 +233,7 @@ async def servidor_editar(request: Request, server_id: str, new_id: str = Form(.
 
 
 def hostnames_on_backup(s: State, server_id: str) -> list[str]:
-    """Hostnames of this server that are on Gcore now (public DNS or the live Cloudflare record):
+    """Hostnames of this server that are on a backup CDN now (public DNS or the live Cloudflare record):
     returning them to Cloudflare needs the origin IP."""
     return sorted(h.name for d in s.inventory.domains.values() for h in d.hostnames
                   if h.server == server_id and (((r := s.resolutions.get(h.name)) and backups.is_backup(r.provider))
@@ -247,8 +247,8 @@ async def servidor_quitar_ip(request: Request, server_id: str):
         raise HTTPException(404)
     if on_backup := hostnames_on_backup(s, server_id):
         return _card(request.url_for("ajustes_servidores"), f"servidor-{server_id}", error=trn(
-            "{hostnames} is served by Gcore now and needs this IP to go back to Cloudflare: switch it back first",
-            "{hostnames} are served by Gcore now and need this IP to go back to Cloudflare: switch them back first",
+            "{hostnames} is served by a backup CDN now and needs this IP to go back to Cloudflare: switch it back first",
+            "{hostnames} are served by a backup CDN now and need this IP to go back to Cloudflare: switch them back first",
             len(on_backup), hostnames=", ".join(on_backup)))
     s.secrets.delete(origin_key(server_id))
     s.events.add(actor=_actor(request), kind="config", summary=tn("Server {server}: origin IP removed", server=server_id))
@@ -450,7 +450,7 @@ async def notificacion_probar(request: Request, canal: str):
 FEED_REASONS = {
     "feed": N_("feed failing"),
     "calendar": N_("no match calendar"),
-    "gcore": N_("domain on Gcore"),
+    "backup": N_("domain on a backup CDN"),
     "blocks": N_("blocks underway"),
 }
 

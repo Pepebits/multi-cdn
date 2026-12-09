@@ -61,11 +61,11 @@ def test_remove_ip_refused_while_a_hostname_is_on_gcore(client):
                                                           "private_address": ""})
     state.resolutions["www.example.com"] = Resolution("www.example.com", ("198.51.100.7",), "x.gcdn.co.", "gcore")
     r = client.post("/ajustes/servidores/vps-1/quitar-ip", follow_redirects=True)
-    assert "www.example.com está ahora en Gcore" in r.text
+    assert "www.example.com está ahora en un CDN de respaldo" in r.text
     assert str(state.inventory.servers["vps-1"].origin_ipv4) == "203.0.113.10"
     state.resolutions.clear()
     state.cf_live["example.com"] = {"to_backup": True, "target": "x.gcdn.co"}  # flattened apex, live record
-    assert "example.com está ahora en Gcore" in client.post("/ajustes/servidores/vps-1/quitar-ip", follow_redirects=True).text
+    assert "example.com está ahora en un CDN de respaldo" in client.post("/ajustes/servidores/vps-1/quitar-ip", follow_redirects=True).text
     state.cf_live.clear()
     client.post("/ajustes/servidores/vps-1/quitar-ip")
     assert state.inventory.servers["vps-1"].origin_ipv4 is None

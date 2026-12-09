@@ -94,7 +94,7 @@
   <form method="post" action="/ajustes/notificaciones/resumen">{{ csrf_field() }}
     <input type="hidden" name="enabled" value="{{ '0' if weekly_summary else '1' }}">
     <div class="card__body stack-gap">
-      <p class="card__intro">{{ _("Every Monday at 07:00 UTC, through the same channels as the alerts: the last 7 days of each domain (block episodes, time unprotected, time on Gcore, switches), the mass-block hours and the problems still open.") }}</p>
+      <p class="card__intro">{{ _("Every Monday at 07:00 UTC, through the same channels as the alerts: the last 7 days of each domain (block episodes, time unprotected, time on a backup CDN, switches), the mass-block hours and the problems still open.") }}</p>
     </div>
     <div class="card__foot actions-end"><button class="btn {{ '' if weekly_summary else 'btn--primary' }}" type="submit">{{ _("Turn off") if weekly_summary else _("Turn on") }}</button></div>
   </form>

@@ -10,7 +10,10 @@ CDN is reached through a DNS-only CNAME written in Cloudflare, never an A record
 
 from __future__ import annotations
 
+import importlib
+from collections.abc import Callable
 from dataclasses import dataclass
+from types import ModuleType
 
 
 @dataclass(frozen=True)
@@ -31,9 +34,63 @@ BACKUPS: dict[str, BackupCDN] = {
     # Current accounts hand out cl-xxxx.gcorecdn.com; the other two are older account domains.
     "gcore": BackupCDN("gcore", "Gcore", (".gcorecdn.com", ".gcdn.co", ".gcorelabs.net"),
                        "https://api.gcore.com/cdn/public-ip-list"),
+    # Hostnames point to the TLS configuration's CNAME (x.sni.global.fastly.net); fastlylb.net is
+    # the older load-balancer domain.
+    "fastly": BackupCDN("fastly", "Fastly", (".fastly.net", ".fastlylb.net"),
+                        "https://api.fastly.com/public-ip-list"),
 }
 
 PRIMARY = "cloudflare"
+
+
+# ---------------------------------------------------------------- adapters
+# Each backup CDN has a module app.providers.<key> with the same functions:
+#
+#   async verify_token(token) -> (ok, message)
+#   async provision(token, request: Provision) -> Provisioned
+#       create or update everything the CDN needs to serve the domain (origin, certificate,
+#       secret header, resource/service); idempotent, so a retry or a renewal reuses what exists
+#   async resource_status(token, resource_id) -> str   "active" once it serves on the whole edge
+#   async delete_resource(token, resource_id) -> None
+#   async delete_certificate(token, ssl_id) -> None     a certificate replaced by a newer one
+#
+# and raises ProviderError for an HTTP error of its API.
+
+
+class ProviderError(RuntimeError):
+    """A backup CDN's API answered with an HTTP error; status says which."""
+
+    def __init__(self, message: str, status: int):
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass(frozen=True)
+class Provision:
+    domain: str
+    primary: str               # the hostname the resource is named after
+    hostnames: list[str]       # all of them, primary first
+    server: str                # server id: names the origin
+    origin_ip: str
+    fullchain: str             # the Let's Encrypt certificate (RSA) covering every hostname
+    privkey: str
+    cert_name: str             # unique per certificate: a retry finds what it already uploaded
+    secret_header: str         # X-Origin-Auth value the CDN adds to every request to the origin
+    previous_ssl_id: str | None
+    log: Callable[..., None]   # log(text, level="info"), the preparation's progress
+
+
+@dataclass(frozen=True)
+class Provisioned:
+    resource_id: str
+    ssl_id: str
+    target: str                # the CNAME every hostname points to on this CDN
+
+
+def adapter(key: str) -> ModuleType:
+    if key not in BACKUPS:
+        raise KeyError(key)
+    return importlib.import_module(f"app.providers.{key}")
 
 
 def is_backup(provider: str | None) -> bool:

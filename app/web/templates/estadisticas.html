@@ -32,7 +32,7 @@
       {% if kpi.episodes %}<p class="stat__note">{{ _("Unprotected: {time} blocked while still on Cloudflare", time=kpi.exposed_time) }}</p>{% endif %}
     </div>
     <div class="card stat">
-      <p class="stat__label">{{ _("Time on Gcore") }}</p>
+      <p class="stat__label">{{ _("Time on a backup CDN") }}</p>
       <p class="stat__value">{{ kpi.gcore_time }}</p>
       <p class="stat__note">{{ _("{total} live switches: {auto} automatic, {manual} manual", total=kpi.switches.auto + kpi.switches.manual, auto=kpi.switches.auto, manual=kpi.switches.manual) }}</p>
     </div>
@@ -80,8 +80,8 @@
     <h2 id="g-dominios">{{ m.icon('switch') }} {{ _("Where each domain has been served from") }}</h2>
     <span class="viz__legend">
       <span class="viz__key"><span class="key key--cloudflare" aria-hidden="true"></span>Cloudflare</span>
-      <span class="viz__key"><span class="key key--gcore" aria-hidden="true"></span>Gcore</span>
-      <span class="viz__key"><span class="key key--blocked" aria-hidden="true"></span>{{ _("Its IPs blocked") }}</span>
+      {% for key, b in BACKUPS.items() %}<span class="viz__key"><span class="key key--{{ key }}" aria-hidden="true"></span>{{ b.label }}</span>
+      {% endfor %}<span class="viz__key"><span class="key key--blocked" aria-hidden="true"></span>{{ _("Its IPs blocked") }}</span>
     </span>
   </div>
   <div class="card__body stack-gap">
@@ -145,7 +145,7 @@
   {% if episodes %}
   <div class="table-wrap">
     <table class="data">
-      <thead><tr><th scope="col">{{ _("Domain") }}</th><th scope="col">{{ _("Start") }}</th><th scope="col">{{ _("Duration") }}</th><th scope="col">{{ _("ISPs") }}</th><th scope="col" class="num">{{ _("On Gcore") }}</th><th scope="col" title="{{ _('Blocked while still served by Cloudflare') }}">{{ _("Unprotected") }}</th><th scope="col">{{ _("Match") }}</th></tr></thead>
+      <thead><tr><th scope="col">{{ _("Domain") }}</th><th scope="col">{{ _("Start") }}</th><th scope="col">{{ _("Duration") }}</th><th scope="col">{{ _("ISPs") }}</th><th scope="col" class="num">{{ _("On a backup CDN") }}</th><th scope="col" title="{{ _('Blocked while still served by Cloudflare') }}">{{ _("Unprotected") }}</th><th scope="col">{{ _("Match") }}</th></tr></thead>
       <tbody>
       {% for e in episodes %}
         <tr>
