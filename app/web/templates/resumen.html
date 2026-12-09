@@ -9,7 +9,7 @@
   <span class="live" aria-hidden="true"></span>
   {{ m.icon('alert') }}
   <strong>{{ _("{domain}: origin exposed.", domain=d.name) }}</strong>
-  <span>{{ _("A hostname resolves directly to the server IP. Re-enable the Cloudflare proxy or switch to Gcore.") }}</span>
+  <span>{{ _("A hostname resolves directly to the server IP. Re-enable the Cloudflare proxy or switch to a backup CDN.") }}</span>
 </div>
 {% endfor %}
 {% endblock %}
@@ -17,10 +17,10 @@
 {% macro setup_card() %}
 {% set texts = {
   'cloudflare': (_("Connect Cloudflare"), _("An API token with Zone · Read and DNS · Edit on your zones.")),
-  'gcore': (_("Connect Gcore"), _("An API token with the Administrators or Engineers role.")),
+  'backup': (_("Connect a backup CDN"), _("A Gcore or Fastly API token, to create the backup resources.")),
   'origin': (_("Add your origin server"), _("Its IP is stored encrypted and never published in DNS.")),
   'domains': (_("Import your domains"), _("Pick the Cloudflare zones and which hostnames switch.")),
-  'prepare': (_("Prepare a domain on Gcore"), _("Origin, certificate and CDN resource, ready before any block.")),
+  'prepare': (_("Prepare a domain on a backup CDN"), _("Origin, certificate and CDN resource, ready before any block.")),
   'alerts': (_("Set up alerts"), _("Telegram or email, plus the external heartbeat.")),
   'live': (_("Go live"), _m("Set <code>MULTICDN_DRY_RUN=false</code> in the server's <code>.env</code> and restart: until then every change is simulated.")),
 } %}
@@ -54,10 +54,10 @@
 <section aria-labelledby="estado-general">
   <h2 id="estado-general" class="visually-hidden">{{ _("Overall status") }}</h2>
   {% if domains %}
-  {% set on_gcore = domains|selectattr('status', 'equalto', 'gcore')|list|length %}
+  {% set on_backup = domains|selectattr('status', 'in', BACKUPS)|list|length %}
   {% set exposed_n = domains|selectattr('status', 'equalto', 'origin')|list|length %}
   {% set attention = autos.values()|selectattr('short', 'defined')|selectattr('tone', 'in', ['warn', 'error'])|list|length %}
-  <p class="overview-line mono">{{ _("{n} of {total} domains on Gcore", n=on_gcore, total=domains|length) }} · <span class="{{ 'is-danger' if exposed_n }}">{{ _("exposed: {n}", n=exposed_n) }}</span> · <span class="{{ 'is-warn' if attention }}">{{ _n("{n} needs attention", "{n} need attention", attention) }}</span></p>
+  <p class="overview-line mono">{{ _("{n} of {total} domains on a backup CDN", n=on_backup, total=domains|length) }} · <span class="{{ 'is-danger' if exposed_n }}">{{ _("exposed: {n}", n=exposed_n) }}</span> · <span class="{{ 'is-warn' if attention }}">{{ _n("{n} needs attention", "{n} need attention", attention) }}</span></p>
   {% endif %}
   <div class="stats">
     <div class="card stat">
@@ -95,15 +95,15 @@
       {% endif %}
     </div>
     <div class="card stat">
-      <p class="stat__label">{{ m.icon('cloud') }} {{ _("Gcore backup") }}</p>
+      <p class="stat__label">{{ m.icon('cloud') }} {{ _("{cdn} traffic", cdn=cdn_label(usage[0].provider)) if usage and not usage[0].error else _("Backup CDNs") }}</p>
       {% set u = usage[0] if usage else none %}
       {% if u and not u.error %}
         <p class="stat__value {% if u.percent >= 90 %}stat__value--danger{% endif %}">{{ '%.1f'|format(u.percent)|replace('.', ',') if ui_lang() == 'es' else '%.1f'|format(u.percent) }} %</p>
         <div class="meter" role="img" aria-label="{{ _('{percent} % of the monthly quota', percent='%.1f'|format(u.percent)) }}"><span style="width:{{ [u.percent, 100]|min }}%"></span></div>
-        <p class="stat__note">{{ _("{used} of {quota} GB this month", used=u.total|bytes, quota=u.quota_gb) }}{% if u.max_resources %} · {{ _("{used}/{max} resources", used=u.resources, max=u.max_resources) }}{% endif %}{% if usage|length > 1 %} · <a href="/ajustes/cuentas">{{ _("{n} accounts", n=usage|length) }}</a>{% endif %}</p>
+        <p class="stat__note">{{ _("{used} of {quota} GB this month", used=u.total|bytes, quota=u.quota_gb) }}{% if u.max_resources %} · {{ _("{used}/{max} resources", used=u.resources, max=u.max_resources) }}{% endif %}{% if u.tls_over %} · {{ _("{n} TLS domains over the plan", n=u.tls_over) }}{% endif %}{% if u.extra_cost_text %} · {{ _("~{cost} extra", cost=u.extra_cost_text) }}{% endif %}{% if usage|length > 1 %} · <a href="/ajustes/cuentas">{{ _("{n} accounts", n=usage|length) }}</a>{% endif %}</p>
       {% else %}
-        <p class="stat__value">{{ _('Configured') if gcore_configured else _('Not configured') }}</p>
-        <p class="stat__note">{{ u.error if u and u.error else (_('Resources ready to switch') if gcore_configured else _('Prepare a domain on Gcore')) }}</p>
+        <p class="stat__value">{{ _('Configured') if backup_configured else _('Not configured') }}</p>
+        <p class="stat__note">{{ u.error if u and u.error else (_('Resources ready to switch') if backup_configured else _('Prepare a domain on a backup CDN')) }}</p>
       {% endif %}
     </div>
     {% for o in origin_health %}
@@ -150,7 +150,7 @@
           <div class="isp__head"><h4 id="hosts-{{ loop.index }}" class="isp__title">{{ _("Hostnames") }}<span class="visually-hidden"> {{ _("of {domain}", domain=d.name) }}</span></h4></div>
           <ul>
             {% for h in d.hosts %}
-            <li><span class="mono">{{ h.name }}</span><span class="pill {{ 'pill--free' if h.provider == 'cloudflare' else ('pill--backup' if h.provider == 'gcore' else ('pill--blocked' if h.provider == 'origin' else 'pill--nodata')) }}">{{ h.provider_label }}</span></li>
+            <li><span class="mono">{{ h.name }}</span><span class="pill {{ 'pill--free' if h.provider == 'cloudflare' else ('pill--backup' if h.provider in BACKUPS else ('pill--blocked' if h.provider == 'origin' else 'pill--nodata')) }}">{{ h.provider_label }}</span></li>
             {% endfor %}
           </ul>
         </section>

@@ -17,7 +17,6 @@ POLICY_LABEL = {"preventive": N_("preventive"), "reactive": N_("reactive"), "man
 # estado -> (texto, tono). El tono mapea a colores del DESIGN.md.
 STATUS = {
     "cloudflare": ("Cloudflare", "ok"),
-    "gcore": (N_("Gcore active"), "backup"),
     "origin": (N_("Origin exposed"), "danger"),
     "mixed": (N_("Mixed"), "warn"),
     "unknown": (N_("No data"), "neutral"),
@@ -25,7 +24,6 @@ STATUS = {
 
 PROVIDER_LABEL = {
     "cloudflare": "Cloudflare",
-    "gcore": "Gcore",
     "origin": N_("Direct origin"),
     "other": N_("Other"),
     "unresolved": N_("Unresolved"),
@@ -50,7 +48,7 @@ class HostView:
     provider_label: str
     dns_text: str
     ips: tuple[str, ...]
-    gcore_target: str | None
+    targets: dict[str, str]             # backup CDN key -> CNAME target
     origin_kind: str | None = None
     failover: bool = True
 
@@ -75,9 +73,13 @@ class DomainView:
     cf_ips: list[str]
     monitored_ips: list[str]
     isp_rows: list[IspRow]
-    gcore_ready: bool
+    switch_targets: list[str]           # backup CDNs a manual switch can use (engine: failover.ready_backups)
+    prepared: dict[str, str] = field(default_factory=dict)  # backup CDN key -> its resource id
     alerts: list[str] = field(default_factory=list)
-    gcore_resource_id: int | None = None
+
+    @property
+    def backup_ready(self) -> bool:
+        return bool(self.switch_targets)
 
     @property
     def blocked_count(self) -> int:
@@ -121,7 +123,7 @@ def build_domain(
                 provider_label=label,
                 dns_text=dns_text,
                 ips=res.ips if res and provider == "cloudflare" else (),
-                gcore_target=h.gcore_target,
+                targets=dict(h.targets),
                 origin_kind=h.origin_kind,
                 failover=h.failover,
             )
@@ -142,7 +144,10 @@ def build_domain(
         status = "unknown"
     else:
         status = "mixed"
-    label, tone = STATUS.get(status) or (backups.label(status), "backup")
+    if status in STATUS:
+        label, tone = tr(STATUS[status][0]), STATUS[status][1]
+    else:  # on a backup CDN
+        label, tone = tr("{cdn} active", cdn=backups.label(status)), "backup"
 
     # Todas las IPs vistas hace poco, no solo las de la última consulta: Cloudflare las rota.
     watched = cf_ips | set(known_cf_ips)
@@ -169,12 +174,12 @@ def build_domain(
     tunneled = [h.name for h in hosts if h.origin_kind == "tunnel"]
     if tunneled:
         alerts.append(Alert(trn(
-            "{hosts} is served through Cloudflare Tunnel: there is no origin IP Gcore can connect to. To use "
-            "Gcore as backup, expose that origin by IP (with a firewall limited to Gcore and a secret header) "
-            "or add a second connector.",
-            "{hosts} are served through Cloudflare Tunnel: there is no origin IP Gcore can connect to. To use "
-            "Gcore as backup, expose that origin by IP (with a firewall limited to Gcore and a secret header) "
-            "or add a second connector.",
+            "{hosts} is served through Cloudflare Tunnel: there is no origin IP a backup CDN can connect to. To "
+            "use one, expose that origin by IP (with a firewall limited to the CDNs and a secret header) or add "
+            "a second connector.",
+            "{hosts} are served through Cloudflare Tunnel: there is no origin IP a backup CDN can connect to. To "
+            "use one, expose that origin by IP (with a firewall limited to the CDNs and a secret header) or add "
+            "a second connector.",
             len(tunneled), hosts=", ".join(tunneled))))
     if watched and not monitored:
         alerts.append(Alert(tr("Its Cloudflare IPs are not in the feed: there is no block data per ISP.")))
@@ -185,17 +190,21 @@ def build_domain(
         priority_label=tr(PRIORITY_LABEL[domain.priority]),
         policy_label=tr(POLICY_LABEL[domain.policy]),
         status=status,
-        status_label=tr(label),
+        status_label=label,
         status_tone=tone,
         hosts=hosts,
         cf_ips=sorted(cf_ips),
         monitored_ips=monitored,
         isp_rows=rows,
-        gcore_ready=any(h.failover for h in domain.hostnames)
-        and all(h.gcore_target for h in domain.hostnames if h.failover),
+        switch_targets=_switch_targets(domain),
+        prepared={b.provider: b.resource_id for b in domain.backups if b.resource_id},
         alerts=alerts,
-        gcore_resource_id=domain.gcore_resource_id,
     )
+
+
+def _switch_targets(domain: Domain) -> list[str]:
+    from .engine.failover import switch_targets  # the engine imports this module
+    return switch_targets(domain)
 
 
 def build_all(inv: Inventory, resolutions, feed, known_cf_ips: dict | None = None) -> list[DomainView]:

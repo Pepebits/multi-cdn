@@ -103,7 +103,7 @@
     <p class="notice notice--warn flush">{{ m.icon('alert') }} {{ _m("The server does not have <code>multicdn-firewall.sh</code> installed yet: the web ports of the origin accept connections from anyone, not only from the CDNs.") }}</p>
     {% endif %}
   </div>
-  <div class="card__foot actions-end">{{ m.more("firewall-help", _("It is updated every 24 h, right before each switch to Gcore and every hour while any domain is served by Gcore. If an update fails or the list goes 48 h without being renewed, it alerts by Telegram.")) }}
+  <div class="card__foot actions-end">{{ m.more("firewall-help", _("It is updated every 24 h, right before each switch to a backup CDN and every hour while any domain is served by one. If an update fails or the list goes 48 h without being renewed, it alerts by Telegram.")) }}
     <a class="btn" href="{{ DEPLOY_GUIDE }}#9-protect-the-origin" rel="external">{{ m.icon('external') }} {{ _("Installation guide") if not fw else _("Firewall guide") }}</a>
   </div>
 </section>

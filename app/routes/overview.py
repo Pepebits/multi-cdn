@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse
 
 from ..engine import failover
 from ..problems import open_problems
+from ..providers import backups
 from ..state import State
 from .common import (
     _common,
@@ -27,11 +28,11 @@ def getting_started(s: State, domains) -> list[dict]:
     sec = s.secrets
     return [
         {"key": "cloudflare", "done": bool(s.creds.list("cloudflare")), "href": "/ajustes/cuentas"},
-        {"key": "gcore", "done": bool(s.creds.list("gcore")), "href": "/ajustes/cuentas"},
+        {"key": "backup", "done": any(s.creds.list(p) for p in backups.BACKUPS), "href": "/ajustes/cuentas"},
         {"key": "origin", "done": bool(s.inventory.origin_ips), "href": "/ajustes/servidores"},
         {"key": "domains", "done": any(d.cloudflare_credential for d in s.inventory.domains.values()),
          "href": "/dominios/importar"},
-        {"key": "prepare", "done": any(d.gcore_ready for d in domains), "href": "/dominios"},
+        {"key": "prepare", "done": any(d.prepared for d in domains), "href": "/dominios"},
         {"key": "alerts", "done": bool((sec.get("telegram_token") and sec.get("telegram_chat_id"))
                                        or (sec.get("smtp_url") and sec.get("alert_email_to"))),
          "href": "/ajustes/notificaciones"},
@@ -53,8 +54,10 @@ async def resumen(request: Request):
         events=s.events.list(limit=5),
         origin_configured=bool(s.inventory.origin_ips),
         origin_health=list(s.origin_health.values()),
-        gcore_configured=any(d.gcore_ready for d in domains),
-        usage=list(s.gcore_usage.values()),
+        backup_configured=any(d.backup_ready for d in domains),
+        # the account closest to (or furthest past) its plan first
+        usage=sorted(s.usage.values(), key=lambda u: (u.error is not None, -max(u.percent, u.requests_percent or 0,
+                                                                                100 * bool(u.tls_over)))),
         match_now=s.calendar.active(datetime.now(UTC), failover.match_lead(s, "critical")) if s.calendar else None,
         match_next=s.calendar.upcoming(datetime.now(UTC)) if s.calendar else None,
         calendar_error=s.calendar_error,

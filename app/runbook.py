@@ -1,7 +1,7 @@
 """Cambio de CDN desde la terminal, para cuando el panel no está disponible (plan §9.6).
 
 Usa el mismo código que el panel: la salvaguarda que impide exponer el origen, la comprobación
-previa de Gcore, el historial, los avisos por Telegram/email y la pausa de 1 h del automático.
+previa del CDN de respaldo, el historial, los avisos por Telegram/email y la pausa de 1 h del automático.
 
 En el VPS:
   docker compose exec panel python -m app.cli estado
@@ -19,8 +19,9 @@ import httpx
 
 from .config import load_dotenv
 from .i18n import tn
+from .providers import backups
 
-TARGETS = {"gcore": "Gcore", "cloudflare": "Cloudflare"}
+TARGETS = {**{k: b.label for k, b in backups.BACKUPS.items()}, "cloudflare": "Cloudflare"}
 
 
 def _state():
@@ -99,7 +100,7 @@ async def switch(name: str, target: str, *, assume_yes: bool = False, force: boo
     from .engine import failover
 
     if target not in TARGETS:
-        out(tn("Invalid target: {target} (gcore or cloudflare)", target=target))
+        out(tn("Invalid target: {target} ({targets})", target=target, targets=", ".join(TARGETS)))
         return 2
     state = _state()
     try:
@@ -113,23 +114,28 @@ async def switch(name: str, target: str, *, assume_yes: bool = False, force: boo
             r = state.resolutions.get(h.name)
             now = tn("now: {provider}", provider=r.provider if r else tn("unresolved"))
             out(f"  {h.name:34} {now}{'' if h.failover else _no_switch()}")
-        if target == "gcore":
-            out(tn("Checking that Gcore serves the domain…"))
-            problem = await failover.check_backup(state, name)
+        to_backup = backups.is_backup(target)
+        if to_backup:
+            out(tn("Checking that {cdn} serves the domain…", cdn=TARGETS[target]))
+            problem = await failover.check_backup(state, name, target)
             if problem:
                 out(tn("WARNING: {problem}", problem=problem))
                 if not force:
-                    out(tn("Not switching. Repeat with --force if you still want to switch it to Gcore."))
+                    out(tn("Not switching. Repeat with --force if you still want to switch it to {cdn}.",
+                           cdn=TARGETS[target]))
                     return 1
             else:
-                out(tn("Gcore responds on all its edges."))
+                out(tn("{cdn} responds on all its edges.", cdn=TARGETS[target]))
         if not assume_yes and ask(tn("Type {domain} to switch it to {target}: ", domain=name,
                                      target=TARGETS[target])).strip() != name:
             out(tn("Cancelled: nothing has changed"))
             return 1
+        on_backup = bool(failover.current_backup(state, domain)
+                         or (state.dry_run and state.engine.get(name).sim_backup))
+        source = failover.backup_in_use(state, domain, name) if on_backup or not to_backup else "cloudflare"
         try:
-            if target == "gcore":
-                diff, simulated = await failover.switch_to_gcore(state, name)
+            if to_backup:
+                diff, simulated = await failover.switch_to_backup(state, name, target)
             else:
                 diff, simulated = await failover.return_to_cloudflare(
                     state, name, force_all=state.dry_run and state.engine.get(name).sim_backup is True)
@@ -141,8 +147,10 @@ async def switch(name: str, target: str, *, assume_yes: bool = False, force: boo
         if not diff:
             out(tn("Nothing to change: it was already on {target}", target=TARGETS[target]))
             return 0
-        state.engine.manual_change(name, to_backup=target == "gcore", simulated=simulated)
-        transition = "CF → GCORE" if target == "gcore" else "GCORE → CF"
+        state.engine.manual_change(name, to_backup=to_backup, simulated=simulated)
+        if simulated and to_backup:
+            failover.remember_simulated(state, name, target)
+        transition = backups.transition_between(source, target)
         state.events.add(actor="cli", kind="switch", domain=name, transition=transition,
                          summary=tn("Manual switch to {target} from the terminal", target=TARGETS[target]),
                          dns_diff=diff, simulated=simulated)

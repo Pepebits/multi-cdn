@@ -1,4 +1,4 @@
-"""Credenciales de proveedor (Cloudflare, Gcore): varias por proveedor, asignables por dominio.
+"""Credenciales de proveedor (Cloudflare y los CDN de respaldo): varias por proveedor, asignables por dominio.
 
 Cada credencial puede cubrir una cuenta entera o solo un dominio (p. ej. un token de
 Cloudflare limitado a una zona). El secreto se guarda cifrado en el SecretStore como
@@ -11,11 +11,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from .i18n import N_, translate, tr, trn
+from .providers import backups as backup_cdns
 from .secrets_store import SecretStore, _hint
 
-PROVIDERS = {"cloudflare": "Cloudflare", "gcore": "Gcore"}
+PROVIDERS = {"cloudflare": "Cloudflare", **{k: b.label for k, b in backup_cdns.BACKUPS.items()}}
 # Provider tokens that can also come from config/secrets.env (synced at startup, see envfile).
-ENV_TOKENS = {"cloudflare": "CLOUDFLARE_API_TOKEN", "gcore": "GCORE_API_TOKEN"}
+ENV_TOKENS = {"cloudflare": "CLOUDFLARE_API_TOKEN", **{k: f"{k.upper()}_API_TOKEN" for k in backup_cdns.BACKUPS}}
 ENV_LABEL = N_("Imported from the environment")
 
 SCHEMA = """
@@ -133,7 +134,7 @@ class CredentialStore:
         self.conn.execute("DELETE FROM provider_credentials WHERE id=?", (cred_id,))
         self.secrets.delete(_key(cred_id))
 
-    # ---- sync with config/secrets.env (CLOUDFLARE_API_TOKEN, GCORE_API_TOKEN)
+    # ---- sync with config/secrets.env (CLOUDFLARE_API_TOKEN, GCORE_API_TOKEN, FASTLY_API_TOKEN)
     def env_credential(self, provider: str) -> Credential | None:
         """The credential that holds the secrets-file token of this provider, if it still exists."""
         cred_id = self.secrets.meta(f"env_cred:{provider}")

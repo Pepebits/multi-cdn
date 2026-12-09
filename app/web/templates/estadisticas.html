@@ -32,12 +32,12 @@
       {% if kpi.episodes %}<p class="stat__note">{{ _("Unprotected: {time} blocked while still on Cloudflare", time=kpi.exposed_time) }}</p>{% endif %}
     </div>
     <div class="card stat">
-      <p class="stat__label">{{ _("Time on Gcore") }}</p>
+      <p class="stat__label">{{ _("Time on a backup CDN") }}</p>
       <p class="stat__value">{{ kpi.gcore_time }}</p>
       <p class="stat__note">{{ _("{total} live switches: {auto} automatic, {manual} manual", total=kpi.switches.auto + kpi.switches.manual, auto=kpi.switches.auto, manual=kpi.switches.manual) }}</p>
     </div>
     <div class="card stat">
-      <p class="stat__label">{{ _("Gcore traffic") }}</p>
+      <p class="stat__label">{{ _("Backup CDN traffic") }}</p>
       <p class="stat__value">{{ kpi.traffic }}</p>
       <p class="stat__note">{{ _("Served + pulled from origin, in the period") }}</p>
     </div>
@@ -80,8 +80,8 @@
     <h2 id="g-dominios">{{ m.icon('switch') }} {{ _("Where each domain has been served from") }}</h2>
     <span class="viz__legend">
       <span class="viz__key"><span class="key key--cloudflare" aria-hidden="true"></span>Cloudflare</span>
-      <span class="viz__key"><span class="key key--gcore" aria-hidden="true"></span>Gcore</span>
-      <span class="viz__key"><span class="key key--blocked" aria-hidden="true"></span>{{ _("Its IPs blocked") }}</span>
+      {% for key, b in BACKUPS.items() %}<span class="viz__key"><span class="key key--{{ key }}" aria-hidden="true"></span>{{ b.label }}</span>
+      {% endfor %}<span class="viz__key"><span class="key key--blocked" aria-hidden="true"></span>{{ _("Its IPs blocked") }}</span>
     </span>
   </div>
   <div class="card__body stack-gap">
@@ -112,7 +112,7 @@
 
 <section class="card viz" aria-labelledby="g-trafico">
   <div class="card__head">
-    <h2 id="g-trafico">{{ m.icon('cloud') }} {{ _("Gcore traffic per day") }}</h2>
+    <h2 id="g-trafico">{{ m.icon('cloud') }} {{ _("Backup CDN traffic per day") }}</h2>
     {% if tseries|length > 1 %}
     <span class="viz__legend">{% for t in tseries %}<span class="viz__key"><span class="key key--s{{ t.slot }}" aria-hidden="true"></span>{{ t.name }}</span>{% endfor %}</span>
     {% endif %}
@@ -130,12 +130,12 @@
         {% endfor %}
       </svg>
     </div>
-    {% call data_table(_('Gcore traffic per day')) %}
+    {% call data_table(_("Backup CDN traffic per day")) %}
       <table class="data"><thead><tr><th scope="col">{{ _("Day") }}</th>{% for t in tseries %}<th scope="col" class="num">{{ t.name }}</th>{% endfor %}</tr></thead>
       <tbody>{% for d in day_list %}{% set i = loop.index0 %}<tr><td>{{ d|day }}</td>{% for t in tseries %}<td class="num">{{ t['values'][i]|bytes }}</td>{% endfor %}</tr>{% endfor %}</tbody></table>
     {% endcall %}
     {% else %}
-    <p class="empty">{{ m.icon('info') }} {% if traffic_error %}{{ _("No Gcore traffic in this period.") }}{% else %}{{ _("No Gcore traffic in this period or no Gcore account.") }}{% endif %}</p>
+    <p class="empty">{{ m.icon('info') }} {% if traffic_error %}{{ _("No backup CDN traffic in this period.") }}{% else %}{{ _("No backup CDN traffic in this period or no backup CDN account.") }}{% endif %}</p>
     {% endif %}
   </div>
 </section>
@@ -145,7 +145,7 @@
   {% if episodes %}
   <div class="table-wrap">
     <table class="data">
-      <thead><tr><th scope="col">{{ _("Domain") }}</th><th scope="col">{{ _("Start") }}</th><th scope="col">{{ _("Duration") }}</th><th scope="col">{{ _("ISPs") }}</th><th scope="col" class="num">{{ _("On Gcore") }}</th><th scope="col" title="{{ _('Blocked while still served by Cloudflare') }}">{{ _("Unprotected") }}</th><th scope="col">{{ _("Match") }}</th></tr></thead>
+      <thead><tr><th scope="col">{{ _("Domain") }}</th><th scope="col">{{ _("Start") }}</th><th scope="col">{{ _("Duration") }}</th><th scope="col">{{ _("ISPs") }}</th><th scope="col" class="num">{{ _("On a backup CDN") }}</th><th scope="col" title="{{ _('Blocked while still served by Cloudflare') }}">{{ _("Unprotected") }}</th><th scope="col">{{ _("Match") }}</th></tr></thead>
       <tbody>
       {% for e in episodes %}
         <tr>

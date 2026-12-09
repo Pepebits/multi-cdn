@@ -149,7 +149,7 @@ options above, never as the only way in.
 The sidebar shows how you reached the panel (*SSH tunnel or local*, *Tailscale*). If it warns
 about any other address, the panel is exposed: fix that before continuing.
 
-## 4. Connect Cloudflare and Gcore
+## 4. Connect Cloudflare and your backup CDNs
 
 In **Settings → Provider accounts → Add credential**:
 
@@ -172,6 +172,15 @@ account.
 panel checks it when you save it. The free plan includes 1 TB of
 traffic a month and up to 30 CDN resources; the panel tracks both in *Statistics*.
 
+**Fastly** (optional second backup). In Fastly, *Account → API tokens → Create automation
+token* with the *Engineer* role and *TLS management*, scope *Global* over *All services* (the
+panel creates one service per domain and uploads its certificate). The free plan includes
+100 GB of traffic a month and 5 TLS domains (each hostname counts). WebSockets do not go
+through Fastly.
+
+A domain can use both: they are tried in the order they were prepared, so if the first one
+fails its check during a block, the engine switches to the next.
+
 ## 5. Add your origin server
 
 In **Settings → Servers**, check the server the panel created from `ORIGIN_VPS1_IPV4` (or add
@@ -191,15 +200,20 @@ domain's page, choose:
   *preventive* (also before LaLiga matches and during mass blocks) or *manual* (alerts only).
 - **Priority**: *critical* domains are protected first.
 
-## 7. Prepare each domain on Gcore
+## 7. Prepare each domain on a backup CDN
 
-In each domain's page, **Prepare on Gcore**. The panel:
+In each domain's page, **Prepare on Gcore** (or **Prepare on Fastly**). The panel:
 
 1. creates the origin group pointing at your server,
 2. issues a Let's Encrypt certificate for the hostnames by DNS-01 (a temporary TXT record in
    Cloudflare; it renews automatically),
-3. creates the CDN resource with the secret origin header,
-4. checks that every Gcore edge serves the site.
+3. creates the CDN resource (a service on Fastly) with the secret origin header,
+4. checks that every edge of that CDN serves the site.
+
+Both CDNs get the same certificate. Before preparing on Fastly, add it to the origin firewall
+(`INCLUDE_FASTLY=1` in `/etc/multicdn/firewall.env`, then `multicdn-firewall.sh apply`) and
+regenerate the Caddy secrets file (step 9.4), which now includes Fastly's secret: until then
+the origin rejects Fastly with 403 and its edge check fails.
 
 It takes a few minutes. The domain page then shows Gcore as **Prepared**. Your DNS has not changed:
 visitors still go through Cloudflare.

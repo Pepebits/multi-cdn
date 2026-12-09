@@ -4,9 +4,9 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 
-from app import certs, event_codes, gcore_setup
+from app import certs, event_codes, backup_setup
 from app.notifier import Notifier, format_text, should_notify
-from app.providers import gcore
+from app.providers import edge, gcore
 
 
 def ev(kind, summary="x", **kw):
@@ -28,7 +28,7 @@ def test_rules_use_the_event_code_not_its_text():
     """Reescribir un texto del catálogo no puede cambiar qué se avisa."""
     assert should_notify(ev("auth", "cualquier texto", code=event_codes.LOGIN_LOCKED))
     assert not should_notify(ev("auth", "Acceso bloqueado (texto antiguo, sin código)"))
-    assert should_notify(ev("config", "otro texto", code=event_codes.GCORE_PREPARED))
+    assert should_notify(ev("config", "otro texto", code=event_codes.BACKUP_PREPARED))
 
 
 def test_format_includes_dns_diff():
@@ -149,9 +149,10 @@ def test_due_for_renewal():
     from app.config import Domain
     soon = (datetime.now(UTC) + timedelta(days=10)).isoformat()
     later = (datetime.now(UTC) + timedelta(days=80)).isoformat()
-    assert gcore_setup.due_for_renewal(Domain(hostnames=[], gcore_resource_id=1, cert_not_after=soon))
-    assert not gcore_setup.due_for_renewal(Domain(hostnames=[], gcore_resource_id=1, cert_not_after=later))
-    assert not gcore_setup.due_for_renewal(Domain(hostnames=[], cert_not_after=soon))
+    assert backup_setup.due_for_renewal(Domain(hostnames=[], gcore_resource_id=1, cert_not_after=soon).backup("gcore"))
+    assert not backup_setup.due_for_renewal(Domain(hostnames=[], gcore_resource_id=1, cert_not_after=later).backup("gcore"))
+    assert not backup_setup.due_for_renewal(Domain(hostnames=[], cert_not_after=soon).backup("gcore"))
+    assert not backup_setup.due_for_renewal(None)
 
 
 def test_renewal_uploads_new_cert_and_deletes_old(make_client, monkeypatch):
@@ -160,30 +161,31 @@ def test_renewal_uploads_new_cert_and_deletes_old(make_client, monkeypatch):
     calls = {"deleted": []}
 
     async def account_cname(token): return "cl-test.gcorecdn.com"
+    async def verify_token(token): return True, "API key valid"
     async def ensure_origin_group(token, name, ip): return 11
     async def upload_certificate(token, name, fc, pk): calls["uploaded"] = name; return 99
     async def ensure_resource(token, payload): calls["ssl"] = payload["sslData"]; return 33
-    async def probe_edge(edge, host): return True, "ok"
+    async def probe_edge(edge_host, host, *, cdn): return True, "ok"
     async def delete_certificate(token, ssl_id): calls["deleted"].append(ssl_id)
     async def issue(cert_name, hostnames, cf_token, log):
         return certs.IssuedCert("FC", "KEY", datetime.now(UTC) + timedelta(days=90), hostnames)
-    for mod, fn in ((gcore, account_cname), (gcore, ensure_origin_group), (gcore, upload_certificate),
-                    (gcore, ensure_resource), (gcore, probe_edge), (gcore, delete_certificate), (certs, issue)):
+    for mod, fn in ((gcore, account_cname), (gcore, verify_token), (gcore, ensure_origin_group), (gcore, upload_certificate),
+                    (gcore, ensure_resource), (edge, probe_edge), (gcore, delete_certificate), (certs, issue)):
         monkeypatch.setattr(mod, fn.__name__, fn)
 
     cf_id = state.creds.add("cloudflare", "CF", "cf-token-123456")
     gc_id = state.creds.add("gcore", "GC", "gc-token-123456")
-    state.store.set_credentials("example.com", cf_id, gc_id)
+    state.store.set_credentials("example.com", cf_id, {"gcore": gc_id})
     soon = (datetime.now(UTC) + timedelta(days=5)).isoformat()
     state.store.set_gcore("example.com", 33, 22, soon, "cl-test.gcorecdn.com", ["example.com", "www.example.com"])
     state.reload()
-    renewed = asyncio.run(gcore_setup.renew_due_certificates(state))
+    renewed = asyncio.run(backup_setup.renew_due_certificates(state))
     assert renewed == ["example.com"]
-    assert calls["ssl"] == 99 and calls["deleted"] == [22]
+    assert calls["ssl"] == 99 and calls["deleted"] == ["22"]
     assert state.inventory.domains["example.com"].gcore_ssl_id == 99
     assert any(e.summary.startswith("Certificado renovado") for e in state.events.list(limit=5))
     assert any(e.code == event_codes.CERT_RENEWED for e in state.events.list(limit=5))
-    assert asyncio.run(gcore_setup.renew_due_certificates(state)) == []  # ya no toca
+    assert asyncio.run(backup_setup.renew_due_certificates(state)) == []  # ya no toca
 
 
 def test_cert_expiry_alerts_once_per_level(client):
@@ -195,22 +197,22 @@ def test_cert_expiry_alerts_once_per_level(client):
                               ["example.com", "www.example.com"])
         state.reload()
     set_cert(40)
-    assert gcore_setup.cert_expiry_alerts(state, now) == []
+    assert backup_setup.cert_expiry_alerts(state, now) == []
     set_cert(20)
-    assert gcore_setup.cert_expiry_alerts(state, now) == ["example.com"]
-    assert gcore_setup.cert_expiry_alerts(state, now) == []  # mismo nivel: no repite
+    assert backup_setup.cert_expiry_alerts(state, now) == ["example.com"]
+    assert backup_setup.cert_expiry_alerts(state, now) == []  # mismo nivel: no repite
     assert "en 20 días" in state.events.list(limit=1)[0].summary
-    assert gcore_setup.cert_expiry_alerts(state, now + timedelta(days=14)) == ["example.com"]  # nivel 7
-    assert gcore_setup.cert_expiry_alerts(state, now + timedelta(days=25)) == ["example.com"]  # caducado
+    assert backup_setup.cert_expiry_alerts(state, now + timedelta(days=14)) == ["example.com"]  # nivel 7
+    assert backup_setup.cert_expiry_alerts(state, now + timedelta(days=25)) == ["example.com"]  # caducado
     assert "caducó el" in state.events.list(limit=1)[0].summary
     set_cert(90)  # renovado: certificado nuevo
-    assert gcore_setup.cert_expiry_alerts(state, now) == []
+    assert backup_setup.cert_expiry_alerts(state, now) == []
 
 
 def test_updating_an_existing_gcore_resource_is_not_announced():
     assert not should_notify(ev("config", "Actualizado en Gcore: recurso 1, certificado hasta 01/01/2027"))
     assert should_notify(ev("config", "Preparado en Gcore: recurso 1, certificado hasta 01/01/2027",
-                            code=event_codes.GCORE_PREPARED))
+                            code=event_codes.BACKUP_PREPARED))
 
 
 def test_restart_recovers_block_state_by_code(client):
@@ -289,6 +291,7 @@ def _renewal_setup(make_client, monkeypatch, days_left: int, new_cert_days: int 
     current = (datetime.now(UTC) + timedelta(days=days_left)).replace(microsecond=0)
 
     async def account_cname(token): return "cl-test.gcorecdn.com"
+    async def verify_token(token): return True, "API key valid"
     async def ensure_origin_group(token, name, ip): return 11
     async def upload_certificate(token, name, fc, pk):
         calls["uploaded"] += 1
@@ -296,17 +299,17 @@ def _renewal_setup(make_client, monkeypatch, days_left: int, new_cert_days: int 
     async def ensure_resource(token, payload):
         calls["resource"] += 1
         return 33
-    async def probe_edge(edge, host): return True, "ok"
+    async def probe_edge(edge_host, host, *, cdn): return True, "ok"
     async def delete_certificate(token, ssl_id): pass
     async def issue(cert_name, hostnames, cf_token, log):
         not_after = current if new_cert_days == days_left else datetime.now(UTC) + timedelta(days=new_cert_days)
         return certs.IssuedCert("FC", "KEY", not_after, hostnames)
-    for mod, fn in ((gcore, account_cname), (gcore, ensure_origin_group), (gcore, upload_certificate),
-                    (gcore, ensure_resource), (gcore, probe_edge), (gcore, delete_certificate), (certs, issue)):
+    for mod, fn in ((gcore, account_cname), (gcore, verify_token), (gcore, ensure_origin_group), (gcore, upload_certificate),
+                    (gcore, ensure_resource), (edge, probe_edge), (gcore, delete_certificate), (certs, issue)):
         monkeypatch.setattr(mod, fn.__name__, fn)
     cf_id = state.creds.add("cloudflare", "CF", "cf-token-123456")
     gc_id = state.creds.add("gcore", "GC", "gc-token-123456")
-    state.store.set_credentials("example.com", cf_id, gc_id)
+    state.store.set_credentials("example.com", cf_id, {"gcore": gc_id})
     state.store.set_gcore("example.com", 33, 22, current.isoformat(), "cl-test.gcorecdn.com",
                           ["example.com", "www.example.com"])
     state.reload()
@@ -315,7 +318,7 @@ def _renewal_setup(make_client, monkeypatch, days_left: int, new_cert_days: int 
 
 def test_renewal_with_an_unchanged_certificate_does_not_touch_gcore(make_client, monkeypatch):
     state, calls = _renewal_setup(make_client, monkeypatch, days_left=20, new_cert_days=20)
-    asyncio.run(gcore_setup.renew_due_certificates(state))
+    asyncio.run(backup_setup.renew_due_certificates(state))
     assert calls == {"uploaded": 0, "resource": 0}
     assert not [e for e in state.events.list(limit=5) if e.kind in ("config", "error")]
     assert state.jobs["example.com"].ok
@@ -326,13 +329,13 @@ def test_renewal_waits_while_the_domain_is_on_gcore_or_blocked(make_client, monk
     state, calls = _renewal_setup(make_client, monkeypatch, days_left=20)
     state.resolutions = {h: Resolution(h, ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore")
                          for h in ("example.com", "www.example.com")}
-    assert asyncio.run(gcore_setup.renew_due_certificates(state)) == []
+    assert asyncio.run(backup_setup.renew_due_certificates(state)) == []
     state.resolutions = {}
     state.blocked_domains.add("example.com")
-    assert asyncio.run(gcore_setup.renew_due_certificates(state)) == []
+    assert asyncio.run(backup_setup.renew_due_certificates(state)) == []
     assert calls["resource"] == 0
     state.blocked_domains.clear()
-    assert asyncio.run(gcore_setup.renew_due_certificates(state)) == ["example.com"] and calls["resource"] == 1
+    assert asyncio.run(backup_setup.renew_due_certificates(state)) == ["example.com"] and calls["resource"] == 1
 
 
 def test_renewal_waits_during_a_match_window(make_client, monkeypatch):
@@ -340,14 +343,14 @@ def test_renewal_waits_during_a_match_window(make_client, monkeypatch):
     state, calls = _renewal_setup(make_client, monkeypatch, days_left=20)
     now = datetime.now(UTC)
     state.calendar = Calendar([Match("LaLiga", "A", "B", now + timedelta(minutes=30), "scheduled")], fetched_at=now)
-    assert gcore_setup.renewal_busy(state, "example.com", now) is not None
-    assert asyncio.run(gcore_setup.renew_due_certificates(state, now)) == [] and calls["resource"] == 0
+    assert backup_setup.renewal_busy(state, "example.com", now) is not None
+    assert asyncio.run(backup_setup.renew_due_certificates(state, now)) == [] and calls["resource"] == 0
 
 
 def test_renewal_does_not_wait_past_the_last_week(make_client, monkeypatch):
     state, calls = _renewal_setup(make_client, monkeypatch, days_left=5)
     state.blocked_domains.add("example.com")  # busy, but only 5 days left: renew anyway
-    assert asyncio.run(gcore_setup.renew_due_certificates(state)) == ["example.com"] and calls["resource"] == 1
+    assert asyncio.run(backup_setup.renew_due_certificates(state)) == ["example.com"] and calls["resource"] == 1
 
 
 def _channel(client, answers):

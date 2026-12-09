@@ -1,4 +1,4 @@
-"""Domains: list, import from Cloudflare, domain page, hostnames, Gcore preparation, manual
+"""Domains: list, import from Cloudflare, domain page, hostnames, backup CDN preparation, manual
 switches and the automatic-switching controls."""
 
 from __future__ import annotations
@@ -13,16 +13,16 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from .. import alerts
 from ..engine import failover
 from ..engine.failover import SwitchFailed
-from ..gcore_setup import RENEW_BEFORE, Job, prepare_domain
+from ..backup_setup import RENEW_BEFORE, Job, fingerprint, origin_cdns, origin_secret, prepare_domain
 from ..i18n import N_, tn, tr
 from ..providers import cloudflare as cf
-from ..providers import backups, gcore
+from ..providers import backups
 from ..providers.cloudflare import OriginExposureError, plan_to_backup
 from ..signals import calendar as match_calendar
 from ..state import State
 from ..tasks import (
     spawn,
-    check_gcore_ready,
+    check_backup_ready,
     expect_dns,
     recheck_dns_soon,
     run_engine,
@@ -122,8 +122,7 @@ async def importar_guardar(request: Request):
     try:
         s.store.upsert_domain(domain, policy=str(form.get("policy", "reactive")),
                               priority=str(form.get("priority", "medium")), zone_id=zone_id)
-        current = s.inventory.domains.get(domain)
-        s.store.set_credentials(domain, cuenta, current.gcore_credential if current else None)
+        s.store.set_credentials(domain, cuenta)
         for r in chosen:
             s.store.upsert_hostname(domain, r["name"], server=str(form.get("server", "")), cloudflare_record_id=r["id"])
             s.store.set_cloudflare_record(r["name"], r["id"], r["origin_kind"], r["tunnel_target"], r["cname_target"])
@@ -143,30 +142,49 @@ async def dominio(request: Request, name: str):
     if name in s.cf_sync_errors:
         view.alerts.append(tr("Could not read its records on Cloudflare: {error}", error=s.cf_sync_errors[name]))
     if multi := s.cf_multi_records.get(name):
-        view.alerts.append(tr("{hosts}: more than one A/AAAA record on Cloudflare. The switch to Gcore turns the record into a "
-                              "CNAME, which Cloudflare rejects while the others exist: keep a single record per hostname",
-                              hosts=", ".join(multi)))
-    cert_not_after = s.inventory.domains[name].cert_not_after
-    cert_until = datetime.fromisoformat(cert_not_after) if cert_not_after else None
+        view.alerts.append(tr("{hosts}: more than one A/AAAA record on Cloudflare. The switch to a backup CDN turns the "
+                              "record into a CNAME, which Cloudflare rejects while the others exist: keep a single "
+                              "record per hostname", hosts=", ".join(multi)))
+    cfg = s.inventory.domains[name]
     return templates.TemplateResponse(request, "dominio.html", _common(
-        request, "dominios", d=view, cfg=s.inventory.domains[name],
+        request, "dominios", d=view, cfg=cfg,
         servers=list(s.inventory.servers), events=s.events.list(domain=name, limit=10),
-        cf_creds=s.creds.list("cloudflare"), gc_creds=s.creds.list("gcore"), job=s.jobs.get(name),
+        cf_creds=s.creds.list("cloudflare"), job=s.jobs.get(name),
+        backup_cards=backup_cards(s, name),
         auto=failover.describe(s, name), maintenance_options={k: tr(v) for k, v in MAINTENANCE_OPTIONS.items()},
         origin_header=origin_header_view(s, name),
         inventory_servers={sid: bool(srv.origin_ipv4) for sid, srv in s.inventory.servers.items()},
-        cert_until=cert_until,
-        renew_from=cert_until - RENEW_BEFORE if cert_until else None,
-        ready_check=s.gcore_ready.get(name),
         tl=domain_timeline_view(s, name),
     ))
+
+
+def backup_cards(s: State, name: str) -> list[dict]:
+    """One card per backup CDN on the domain page: the domain's backups in their order, then the
+    others it could use."""
+    cfg = s.inventory.domains[name]
+    order = [b.provider for b in cfg.backups] + [k for k in backups.BACKUPS if not cfg.backup(k)]
+    ready = failover.ready_backups(cfg)
+    cards = []
+    for position, provider in enumerate(order):
+        entry = cfg.backup(provider)
+        until = datetime.fromisoformat(entry.cert_not_after) if entry and entry.cert_not_after else None
+        targets = [t for h in cfg.hostnames if (t := h.targets.get(provider))]
+        cards.append({
+            "key": provider, "label": backups.label(provider), "entry": entry,
+            "prepared": bool(entry and entry.resource_id), "position": position + 1,
+            "auto": provider in ready, "credentials": s.creds.list(provider),
+            "target": targets[0] if targets else None, "cert_until": until,
+            "renew_from": until - RENEW_BEFORE if until else None,
+            "ready_check": s.backup_ready.get((name, provider)),
+        })
+    return cards
 
 
 TIMELINE_DAYS = 7
 
 
 def domain_timeline_view(s: State, name: str, days: int = TIMELINE_DAYS, now: datetime | None = None) -> dict:
-    """Domain page: the last `days` UTC days on Gcore, blocked and with matches (stats + charts)."""
+    """Domain page: the last `days` UTC days on a backup CDN, blocked and with matches (stats + charts)."""
     from .. import charts, stats
     now = now or datetime.now(UTC)
     cfg = s.inventory.domains[name]
@@ -177,11 +195,11 @@ def domain_timeline_view(s: State, name: str, days: int = TIMELINE_DAYS, now: da
                                feed=s.feed, ips=s.engine.get(name).cf_ips,
                                matches=s.calendar.matches if s.calendar else (),
                                match_length=match_calendar.MATCH_LENGTH)
-    gcore = [p for p in tl["periods"] if backups.is_backup(p.kind)]
+    on_backup = [p for p in tl["periods"] if backups.is_backup(p.kind)]
     return tl | {"days": days, "lanes": charts.domain_lanes(tl), "fmt_duration": stats.fmt_duration,
-                 "gcore_count": len(gcore), "blocked_count": sum(p.kind == "blocked" for p in tl["periods"]),
+                 "backup_count": len(on_backup), "blocked_count": sum(p.kind == "blocked" for p in tl["periods"]),
                  "match_count": sum(p.kind == "match" for p in tl["periods"]),
-                 "gcore_total": stats.fmt_duration(sum((p.duration(now) for p in gcore), timedelta(0))),
+                 "backup_total": stats.fmt_duration(sum((p.duration(now) for p in on_backup), timedelta(0))),
                  "has_feed": s.feed is not None, "has_ips": bool(s.engine.get(name).cf_ips)}
 
 
@@ -195,8 +213,9 @@ async def hostname_quitar(request: Request, name: str, host: str):
     if len(domain.hostnames) == 1:
         return _back(url, error=tr("It is the last hostname: delete the whole domain if you no longer want to monitor it"))
     if ((r := s.resolutions.get(host)) and backups.is_backup(r.provider)) or (s.cf_live.get(host) or {}).get("to_backup"):
-        # Removed while on Gcore, nothing would ever bring it back to Cloudflare.
-        return _back(url, error=tr("{host} is served by Gcore now: switch it back to Cloudflare before removing it", host=host))
+        # Removed while on a backup CDN, nothing would ever bring it back to Cloudflare.
+        return _back(url, error=tr("{host} is served by a backup CDN now: switch it back to Cloudflare before removing it",
+                                   host=host))
     s.store.delete_hostname(host)
     s.events.add(actor=_actor(request), kind="config", domain=name, summary=tn("{host} removed from the inventory (DNS unchanged)", host=host))
     await _after_inventory_change(s)
@@ -206,19 +225,24 @@ async def hostname_quitar(request: Request, name: str, host: str):
 @router.post("/dominios/{name}/configuracion")
 async def dominio_config(
     request: Request, name: str, priority: str = Form(...), policy: str = Form(...), zone_id: str = Form(""),
-    cloudflare_credential: str = Form(""), gcore_credential: str = Form(""),
+    cloudflare_credential: str = Form(""),
 ):
+    """Priority, policy, zone and credentials. A backup CDN's credential comes as
+    credential:<provider>; one not in the form keeps its value."""
     s = _state(request)
     url = request.url_for("dominio", name=name)
     _require_domain(s, name)
+    form = await request.form()
     try:
-        ids = {}
-        for provider, raw in (("cloudflare", cloudflare_credential), ("gcore", gcore_credential)):
-            ids[provider] = int(raw) if raw else None
-            if ids[provider] is not None and s.creds.get(ids[provider]).provider != provider:
+        ids: dict[str, int | None] = {}
+        raws = {"cloudflare": cloudflare_credential} | {
+            p: str(form[f"credential:{p}"]) for p in backups.BACKUPS if f"credential:{p}" in form}
+        for provider, raw in raws.items():
+            cred_id = ids[provider] = int(raw) if raw else None
+            if cred_id is not None and s.creds.get(cred_id).provider != provider:
                 raise ValueError(tr("credential of the wrong provider"))
         s.store.upsert_domain(name, policy=policy, priority=priority, zone_id=zone_id.strip() or None)
-        s.store.set_credentials(name, ids["cloudflare"], ids["gcore"])
+        s.store.set_credentials(name, ids.pop("cloudflare"), ids)
     except ValueError as exc:
         return _back(url, error=str(exc))
     s.events.add(actor=_actor(request), kind="config", domain=name, summary=tn("Priority {priority}, policy {policy}", priority=priority, policy=policy))
@@ -228,15 +252,16 @@ async def dominio_config(
 
 @router.post("/dominios/{name}/hostnames")
 async def hostnames_guardar(request: Request, name: str):
-    """Guarda la tabla de hostnames (servidor y destino Gcore) y añade los nuevos."""
+    """Guarda la tabla de hostnames (servidor y destino en cada CDN de respaldo) y añade los nuevos."""
     s = _state(request)
     url = request.url_for("dominio", name=name)
     _require_domain(s, name)
     form = await request.form()
     try:
         for h in s.inventory.domains[name].hostnames:
-            s.store.upsert_hostname(name, h.name, server=str(form.get(f"server:{h.name}", h.server)),
-                                    gcore_target=str(form.get(f"gcore:{h.name}", "")).strip() or None)
+            targets = {p: str(form[f"target:{p}:{h.name}"]).strip() or None
+                       for p in backups.BACKUPS if f"target:{p}:{h.name}" in form}
+            s.store.upsert_hostname(name, h.name, server=str(form.get(f"server:{h.name}", h.server)), targets=targets)
             s.store.set_failover(h.name, bool(form.get(f"failover:{h.name}")))
         for new in str(form.get("new_hostnames", "")).split():
             s.store.upsert_hostname(name, new, server=str(form.get("new_server")))
@@ -249,13 +274,12 @@ async def hostnames_guardar(request: Request, name: str):
 
 def origin_header_view(s: State, name: str) -> dict:
     """Si cada CDN tiene aplicado el secreto actual (por huella), para la ficha del dominio."""
-    from ..gcore_setup import fingerprint, origin_secret
     domain = s.inventory.domains[name]
     out = {}
-    for cdn in ("cloudflare", "gcore"):
+    for cdn in origin_cdns():
         applied = s.events.get_value(f"origin_header_{cdn}:{name}")
         current = fingerprint(origin_secret(s.secrets, cdn))
-        if cdn == "gcore" and not domain.gcore_resource_id:
+        if backups.is_backup(cdn) and not ((b := domain.backup(cdn)) and b.resource_id):
             out[cdn] = ("nodata", tr("Not prepared"))
         elif not applied:
             out[cdn] = ("blocked", tr("Not applied"))
@@ -268,7 +292,6 @@ def origin_header_view(s: State, name: str) -> dict:
 
 @router.post("/dominios/{name}/origen/cloudflare")
 async def origen_cloudflare(request: Request, name: str):
-    from ..gcore_setup import fingerprint, origin_secret
     s = _state(request)
     domain = s.inventory.domains.get(name)
     if domain is None:
@@ -305,36 +328,47 @@ ORIGIN_RULE_FLASH = {
 }
 
 
-@router.post("/dominios/{name}/gcore/comprobar")
-async def gcore_comprobar(request: Request, name: str):
-    """Runs now the check the panel makes every 6 h: could Gcore serve this domain? No DNS change."""
+def _backup_provider(provider: str) -> str:
+    if not backups.is_backup(provider):
+        raise HTTPException(404)
+    return provider
+
+
+@router.post("/dominios/{name}/respaldo/{provider}/comprobar")
+async def respaldo_comprobar(request: Request, name: str, provider: str):
+    """Runs now the check the panel makes every 6 h: could this backup CDN serve the domain? No DNS change."""
     s = _state(request)
     _require_domain(s, name)
+    _backup_provider(provider)
+    cdn = backups.label(provider)
     url = str(request.url_for("dominio", name=name))
-    if not s.inventory.domains[name].gcore_resource_id:
-        return _back(url, "gcore", error=tr("Prepare the domain on Gcore first"))
-    problem = await check_gcore_ready(s, name)
+    if not ((b := s.inventory.domains[name].backup(provider)) and b.resource_id):
+        return _back(url, provider, error=tr("Prepare the domain on {cdn} first", cdn=cdn))
+    problem = await check_backup_ready(s, name, provider)
     if problem:
-        return _back(url, "gcore", error=tr("Gcore could not serve it now: {problem}", problem=problem))
-    return _back(url, "gcore", ok=tr("Gcore is ready: it would serve {domain} if it had to switch now", domain=name))
+        return _back(url, provider, error=tr("{cdn} could not serve it now: {problem}", cdn=cdn, problem=problem))
+    return _back(url, provider, ok=tr("{cdn} is ready: it would serve {domain} if it had to switch now", cdn=cdn,
+                                      domain=name))
 
 
-@router.post("/dominios/{name}/gcore/preparar")
-async def gcore_preparar(request: Request, name: str):
+@router.post("/dominios/{name}/respaldo/{provider}/preparar")
+async def respaldo_preparar(request: Request, name: str, provider: str):
     s = _state(request)
     _require_domain(s, name)
+    _backup_provider(provider)
     job = s.jobs.get(name)
     if job and not job.done:
         return _back(request.url_for("dominio", name=name), error=tr("A preparation is already in progress"))
-    job = s.jobs[name] = Job(domain=name)
-    s.events.add(actor=_actor(request), kind="config", domain=name, summary=tn("Gcore preparation started"))
+    job = s.jobs[name] = Job(domain=name, provider=provider)
+    s.events.add(actor=_actor(request), kind="config", domain=name,
+                 summary=tn("{cdn} preparation started", cdn=backups.label(provider)))
     spawn(prepare_domain(s, name, job))
-    return RedirectResponse(str(request.url_for("dominio", name=name)) + "#gcore", status_code=303)
+    return RedirectResponse(str(request.url_for("dominio", name=name)) + f"#{provider}", status_code=303)
 
 
 @router.post("/dominios/{name}/eliminar")
 async def dominio_eliminar(request: Request, name: str, confirm: str = Form(""), dns_action: str = Form("cloudflare"),
-                           delete_gcore: str = Form("")):
+                           delete_backups: str = Form("")):
     """Antes de dejar de vigilar el dominio, decide dónde queda servido. Si algo falla, no se elimina."""
     s = _state(request)
     domain = s.inventory.domains.get(name)
@@ -343,21 +377,23 @@ async def dominio_eliminar(request: Request, name: str, confirm: str = Form(""),
     back = request.url_for("dominio", name=name)
     if confirm.strip().lower() != name.lower():
         return _back(back, error=tr("Type the domain name to delete it"))
-    if dns_action not in ("cloudflare", "gcore", "none"):
+    if dns_action not in ("cloudflare", "none", *backups.BACKUPS):
         return _back(back, error=tr("Invalid option"))
-    if dns_action == "gcore" and delete_gcore:
-        return _back(back, error=tr("You cannot leave it on Gcore and delete its Gcore resource at the same time"))
-    if delete_gcore and domain.gcore_resource_id and any(
+    prepared = [b for b in domain.backups if b.resource_id]
+    if backups.is_backup(dns_action) and delete_backups:
+        return _back(back, error=tr("You cannot leave it on {cdn} and delete its backup CDN resources at the same time",
+                                    cdn=backups.label(dns_action)))
+    if delete_backups and prepared and any(
             (r := s.resolutions.get(h.name)) is None or r.provider not in ("cloudflare",) for h in domain.hostnames if h.failover):
         # El DNS tarda en propagar (y en simulación ni siquiera cambia): borrar ahora el recurso
         # dejaría la web apuntando a nada.
         return _back(back, error=tr("Its DNS is not on Cloudflare yet. Return it to Cloudflare first, wait until the "
-                                    "public DNS shows it there, then delete the domain and its Gcore resource"))
+                                    "public DNS shows it there, then delete the domain and its backup CDN resources"))
     async with s.engine_lock:
-        return await _delete_domain(request, s, name, domain, back, dns_action, delete_gcore)
+        return await _delete_domain(request, s, name, domain, back, dns_action, bool(delete_backups))
 
 
-async def _delete_domain(request, s, name, domain, back, dns_action, delete_gcore):
+async def _delete_domain(request, s, name, domain, back, dns_action, delete_backups: bool):
     client = s.cloudflare_for(domain)
     diff, changes = [], []
     try:
@@ -367,31 +403,44 @@ async def _delete_domain(request, s, name, domain, back, dns_action, delete_gcor
             if dns_action == "cloudflare" and provider not in ("cloudflare",):
                 origin = s.inventory.servers[h.server].origin_ipv4 if h.server in s.inventory.servers else None
                 changes.append((h, cf.plan_restore(h, str(origin) if origin else None), provider))
-            elif dns_action == "gcore" and provider != "gcore" and h.failover:
-                if not h.gcore_target:
-                    raise ValueError(tn("{hostname} has no Gcore target", hostname=h.name))
-                changes.append((h, plan_to_backup(h.name, h.gcore_target), provider))
+            elif backups.is_backup(dns_action) and provider != dns_action and h.failover:
+                if not (target := h.targets.get(dns_action)):
+                    raise ValueError(tn("{hostname} has no {cdn} target", hostname=h.name, cdn=backups.label(dns_action)))
+                changes.append((h, plan_to_backup(h.name, target), provider))
         for h, change, provider in changes:
             await client.apply(domain.zone_id, h.cloudflare_record_id, change)
             diff.append([h.name, failover.dns_before(provider), change.describe()])
-        if delete_gcore and domain.gcore_resource_id:
-            token = s.creds.secret(domain.gcore_credential)
+        deleted = []
+        for b in domain.backups if delete_backups else ():
+            adapter = backups.adapter(b.provider)
+            token = s.creds.secret(b.credential)
+            resource_id = b.resource_id
+            if not resource_id and token and hasattr(adapter, "find_resource"):
+                # A preparation that failed half-way created it without saving its id.
+                resource_id = await adapter.find_resource(token, name)
+            if not resource_id:
+                continue
             if not token:
-                raise ValueError(tn("There is no Gcore credential to delete the resource"))
-            await gcore.delete_resource(token, domain.gcore_resource_id)
+                raise ValueError(tn("There is no {cdn} credential to delete the resource", cdn=backups.label(b.provider)))
+            await adapter.delete_resource(token, resource_id)
+            # Recorded at once: if the next one fails, a retry does not try this one again.
+            s.store.set_backup(name, b.provider, resource_id=None, ssl_id=None, cert_not_after=None)
+            deleted.append(backups.label(b.provider))
     except (OriginExposureError, ValueError, RuntimeError, httpx.HTTPError) as exc:
         s.events.add(actor=_actor(request), kind="error", domain=name, summary=tn("Not deleted: {error}", error=exc))
         return _back(back, error=tr("It has not been deleted: {error}", error=exc))
 
     s.store.delete_domain(name)
     s.engine.forget(name)
-    for prefix in ("auto_not_ready", "flapping", "not_in_feed", "gcore_ready", "gcore_serving"):
+    prefixes = ["auto_not_ready", "flapping", "not_in_feed"]
+    prefixes += [f"{p}_{what}" for p in backups.BACKUPS for what in ("ready", "serving")]
+    for prefix in prefixes:
         alerts.forget(s, f"{prefix}:{name}")
-    where = DELETE_WHERE[dns_action]
-    gcore_deleted = bool(delete_gcore and domain.gcore_resource_id)
 
     def outcome(t):
-        return t(where) + (" · " + t(GCORE_DELETED) if gcore_deleted else "")
+        where = t(DELETE_WHERE[dns_action]) if dns_action in DELETE_WHERE \
+            else t(STAYS_ON, cdn=backups.label(dns_action))
+        return where + (" · " + t(BACKUPS_DELETED, cdns=", ".join(deleted)) if deleted else "")
 
     s.events.add(actor=_actor(request), kind="config", domain=name, transition=None,
                  summary=tn("Domain deleted; {outcome}", outcome=outcome(tn)),
@@ -404,8 +453,9 @@ async def _delete_domain(request, s, name, domain, back, dns_action, delete_gcor
     return _back(request.url_for("dominios"), ok=msg)
 
 
-GCORE_DELETED = N_("Gcore resource deleted")
-DELETE_WHERE = {"cloudflare": N_("it stays on Cloudflare"), "gcore": N_("it stays on Gcore"), "none": N_("its DNS stays unchanged")}
+BACKUPS_DELETED = N_("resources deleted on {cdns}")
+STAYS_ON = N_("it stays on {cdn}")
+DELETE_WHERE = {"cloudflare": N_("it stays on Cloudflare"), "none": N_("its DNS stays unchanged")}
 
 
 @router.post("/dominios/{name}/volver")
@@ -417,6 +467,7 @@ async def volver_cloudflare(request: Request, name: str, confirm: str = Form("")
     if confirm.strip().lower() != name.lower():
         return _back(url, error=tr("Type the domain name to confirm"))
     async with s.engine_lock:  # no cruzarse con un ciclo del motor
+        source = failover.backup_in_use(s, s.inventory.domains[name], name)
         try:
             diff, simulated = await failover.return_to_cloudflare(s, name, force_all=s.dry_run and s.engine.get(name).sim_backup is True)
         except SwitchFailed as exc:
@@ -425,7 +476,8 @@ async def volver_cloudflare(request: Request, name: str, confirm: str = Form("")
         if not diff:
             return _back(url, ok=tr("All hostnames were already on Cloudflare"))
         s.engine.manual_change(name, to_backup=False, simulated=simulated)
-    s.events.add(actor=_actor(request), kind="switch", domain=name, transition="GCORE → CF",
+    s.events.add(actor=_actor(request), kind="switch", domain=name,
+                 transition=backups.transition_between(source, "cloudflare"),
                  summary=tn("Manual return to Cloudflare from the panel"), dns_diff=diff, simulated=simulated)
     await _after_inventory_change(s)
     if not simulated:
@@ -447,28 +499,36 @@ async def cambiar(request: Request, name: str, target: str = Form(...), confirm:
     url = request.url_for("dominio", name=name)
     if confirm.strip().lower() != name.lower():
         return _back(url, error=tr("Type the domain name to confirm"))
-    if target != "gcore":
+    if not backups.is_backup(target):
         return _back(url, error=tr("Target not available yet"))
+    cdn = backups.label(target)
     async with s.engine_lock:  # no cruzarse con un ciclo del motor
+        cfg = s.inventory.domains[name]
+        # From another backup (Gcore → Fastly, say) the history says so, not "CF → ...".
+        source = (failover.backup_in_use(s, cfg, name)
+                  if failover.current_backup(s, cfg) or (s.dry_run and s.engine.get(name).sim_backup) else "cloudflare")
         try:
-            diff, simulated = await failover.switch_to_gcore(s, name)
+            diff, simulated = await failover.switch_to_backup(s, name, target)
         except SwitchFailed as exc:
             if exc.diff:
                 s.events.add(actor=_actor(request), kind="error", domain=name, summary=str(exc), dns_diff=exc.diff)
             return _back(url, error=str(exc))
         s.engine.manual_change(name, to_backup=True, simulated=simulated)
-    s.events.add(actor=_actor(request), kind="switch", domain=name, transition="CF → GCORE",
-                 summary=tn("Manual switch to Gcore from the panel"), dns_diff=diff, simulated=simulated)
+        if simulated:
+            failover.remember_simulated(s, name, target)
+    s.events.add(actor=_actor(request), kind="switch", domain=name,
+                 transition=backups.transition_between(source, target),
+                 summary=tn("Manual switch to {cdn} from the panel", cdn=cdn), dns_diff=diff, simulated=simulated)
     await _after_inventory_change(s)
     if not simulated:
-        expect_dns(s, name, "gcore", [row[0] for row in diff])
+        expect_dns(s, name, target, [row[0] for row in diff])
     if not simulated and os.environ.get("MULTICDN_OFFLINE") != "1":
         spawn(recheck_dns_soon(s))
     if simulated:
         msg = tr("Simulated switch (dry run): DNS was not touched. Automatic switching for this domain is paused for 1 h")
     else:
-        msg = tr("Switch to Gcore applied; it may take a few minutes to propagate. "
-                 "Automatic switching for this domain is paused for 1 h")
+        msg = tr("Switch to {cdn} applied; it may take a few minutes to propagate. "
+                 "Automatic switching for this domain is paused for 1 h", cdn=cdn)
     return _back(url, ok=msg)
 
 
@@ -484,7 +544,7 @@ async def automatico_mantenimiento(request: Request, name: str, horas: int = For
         return _back(url, error=tr("Invalid duration"))
     until = datetime.now(UTC) + timedelta(hours=horas) if horas else None
     # Sin esperar al ciclo en curso: _act vuelve a mirar la pausa en la base de datos justo antes
-    # de tocar el DNS, así que la pausa también frena un cambio que ya estaba comprobando Gcore.
+    # de tocar el DNS, así que la pausa también frena un cambio que ya estaba comprobando un respaldo.
     s.engine.maintenance(name, until)
     s.events.add(actor=_actor(request), kind="config", domain=name,
                  summary=tn("Maintenance: automatic switching paused ({duration})", duration=tn(MAINTENANCE_OPTIONS[horas])))

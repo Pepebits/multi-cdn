@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 
 from . import alerts, heartbeat
 from .i18n import tr, trn
+from .providers import backups as backup_cdns
 
 
 @dataclass
@@ -74,7 +75,7 @@ def _alert_items(state, now: datetime) -> list[Problem]:
             text = (tr("{domain}: automatic switching cannot act ({reasons})", domain=name, reasons=reasons) if reasons
                     else tr("{domain}: automatic switching cannot act", domain=name))
             codes = failover.readiness(state, cfg)
-            anchor = "#gcore" if codes == ["not_prepared"] else "#config"
+            anchor = f"#{next(iter(backup_cdns.BACKUPS))}" if codes == ["not_prepared"] else "#config"
             out.append(Problem(key, "warn", text, since, _domain_href(name, anchor), name))
         elif key.startswith("not_in_feed:"):
             name = key.removeprefix("not_in_feed:")
@@ -98,7 +99,7 @@ def _alert_items(state, now: datetime) -> list[Problem]:
                                since, "/ajustes/cambio#calendario", _settings("Automatic switching")))
         elif key.startswith("flapping:"):
             name = key.removeprefix("flapping:")
-            out.append(Problem(key, "warn", tr("{domain}: too many switches in 6 h, it stays on Gcore for now",
+            out.append(Problem(key, "warn", tr("{domain}: too many switches in 6 h, it stays on the backup CDN for now",
                                                domain=name), since, _domain_href(name), name))
         elif key.startswith("notify:"):
             from .notifier import failing_channels
@@ -118,17 +119,25 @@ def _alert_items(state, now: datetime) -> list[Problem]:
         elif key == "backup":
             out.append(Problem(key, "error", tr("The daily database backup is failing"), since,
                                "/ajustes/sistema", _settings("System")))
-        elif key.startswith("gcore_ready:"):
-            name = key.removeprefix("gcore_ready:")
-            out.append(Problem(key, "error", tr("{domain}: Gcore could not serve it if it had to switch", domain=name),
-                               since, _domain_href(name, "#gcore"), name))
-        elif key.startswith("gcore_serving:"):
-            name = key.removeprefix("gcore_serving:")
-            out.append(Problem(key, "error", tr("{domain}: Gcore is not serving it while it is the active CDN",
-                                                domain=name), since, _domain_href(name, "#gcore"), name))
+        elif (backup := _backup_alert(key, "_ready:")) is not None:
+            provider, name = backup
+            out.append(Problem(key, "error", tr("{domain}: {cdn} could not serve it if it had to switch", domain=name,
+                                                cdn=backup_cdns.label(provider)),
+                               since, _domain_href(name, f"#{provider}"), name))
+        elif (backup := _backup_alert(key, "_serving:")) is not None:
+            provider, name = backup
+            out.append(Problem(key, "error", tr("{domain}: {cdn} is not serving it while it is the active CDN",
+                                                domain=name, cdn=backup_cdns.label(provider)),
+                               since, _domain_href(name, f"#{provider}"), name))
         else:
             out.append(Problem(key, "warn", tr("Open problem: {key}", key=key), since, None, None))
     return out
+
+
+def _backup_alert(key: str, kind: str) -> tuple[str, str] | None:
+    """(provider, domain) of a "<provider>_ready:<domain>" or "<provider>_serving:<domain>" key."""
+    head, sep, name = key.partition(kind)
+    return (head, name) if sep and backup_cdns.is_backup(head) else None
 
 
 def _firewall_item(state, now: datetime) -> Problem | None:

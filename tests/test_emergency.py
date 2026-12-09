@@ -29,7 +29,7 @@ def test_sheet_says_what_to_change_and_never_shows_the_origin_ip(make_client):
     assert "No tocar (se quedan siempre en Cloudflare): www.example.com" in text
     assert "CNAME www.example.com" not in text  # it does not switch: no instructions for it
     example_net = text.split("== example.net")[1]
-    assert "No está preparado en Gcore" in example_net
+    assert "No está preparado en ningún CDN de respaldo" in example_net
 
 
 def test_sheet_restores_tunnels_and_cnames_to_their_targets(client):

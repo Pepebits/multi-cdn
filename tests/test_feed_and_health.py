@@ -240,7 +240,7 @@ def ready_state(client, monkeypatch):
     state.resolutions = {h: Resolution(h, (CF_IP,), None, "cloudflare") for h in ("example.com", "www.example.com")}
     result = {"problem": "example.com: HTTP 502 via Gcore", "calls": []}
 
-    async def check(state_, name):
+    async def check(state_, name, provider):
         result["calls"].append(name)
         return result["problem"]
     monkeypatch.setattr(failover, "check_backup", check)
@@ -250,16 +250,16 @@ def ready_state(client, monkeypatch):
 
 def test_readiness_check_alerts_on_the_retry_and_recovers(ready_state):
     state = ready_state
-    asyncio.run(tasks.check_gcore_readiness(state, now=T0))
+    asyncio.run(tasks.check_backup_readiness(state, now=T0))
     assert state.result["calls"] == ["example.com"]  # example.net is not prepared: skipped
-    assert not summaries(state) and tasks.gcore_ready_interval(state) == tasks.GCORE_READY_RETRY
-    asyncio.run(tasks.check_gcore_readiness(state, now=T0 + timedelta(minutes=10)))
+    assert not summaries(state) and tasks.backup_ready_interval(state) == tasks.BACKUP_READY_RETRY
+    asyncio.run(tasks.check_backup_readiness(state, now=T0 + timedelta(minutes=10)))
     assert summaries(state) == ["Gcore no podría servir example.com si hubiera que cambiar ahora: "
                                 "example.com: HTTP 502 via Gcore"]
     state.result["problem"] = None
-    asyncio.run(tasks.check_gcore_readiness(state, now=T0 + timedelta(minutes=20)))
+    asyncio.run(tasks.check_backup_readiness(state, now=T0 + timedelta(minutes=20)))
     assert summaries(state)[0] == "Gcore vuelve a estar listo para servir example.com (falló durante 20 min)"
-    assert tasks.gcore_ready_interval(state) == tasks.GCORE_READY_INTERVAL
+    assert tasks.backup_ready_interval(state) == tasks.BACKUP_READY_INTERVAL
 
 
 def test_readiness_skips_domains_already_on_gcore(ready_state):
@@ -267,19 +267,19 @@ def test_readiness_skips_domains_already_on_gcore(ready_state):
     state = ready_state
     state.resolutions = {h: Resolution(h, ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore")
                          for h in ("example.com", "www.example.com")}
-    asyncio.run(tasks.check_gcore_readiness(state, now=T0))
-    assert state.result["calls"] == []  # watch_gcore covers it while it serves
+    asyncio.run(tasks.check_backup_readiness(state, now=T0))
+    assert state.result["calls"] == []  # watch_backups covers it while it serves
 
 
 def test_check_gcore_now_button(ready_state, client):
     page = client.get("/dominios/example.com").text
-    assert 'formaction="/dominios/example.com/gcore/comprobar"' in page and "cada 6 h" in page
-    r = client.post("/dominios/example.com/gcore/comprobar", follow_redirects=True)
+    assert 'formaction="/dominios/example.com/respaldo/gcore/comprobar"' in page and "cada 6 h" in page
+    r = client.post("/dominios/example.com/respaldo/gcore/comprobar", follow_redirects=True)
     assert "Gcore no podría servirlo ahora: example.com: HTTP 502 via Gcore" in r.text and "Falla" in r.text
     ready_state.result["problem"] = None
-    r = client.post("/dominios/example.com/gcore/comprobar", follow_redirects=True)
+    r = client.post("/dominios/example.com/respaldo/gcore/comprobar", follow_redirects=True)
     assert "Gcore está listo: serviría example.com" in r.text and "Listo" in r.text
-    r = client.post("/dominios/example.net/gcore/comprobar", follow_redirects=True)
+    r = client.post("/dominios/example.net/respaldo/gcore/comprobar", follow_redirects=True)
     assert "Prepara antes el dominio en Gcore" in r.text
 
 
@@ -341,18 +341,18 @@ def test_gcore_watch_alerts_on_the_second_failure_and_recovers(client, monkeypat
                          for h in ("example.com", "www.example.com")}
     result = ["example.com: no response from the Gcore edge (TimeoutError)"]
 
-    async def check(state_, name):
+    async def check(state_, name, provider):
         return result[0]
     monkeypatch.setattr(failover, "check_backup", check)
-    asyncio.run(tasks.watch_gcore(state, now=T0))
+    asyncio.run(tasks.watch_backups(state, now=T0))
     assert not summaries(state, "error")  # one failed check is not enough
-    asyncio.run(tasks.watch_gcore(state, now=T0 + timedelta(minutes=5)))
+    asyncio.run(tasks.watch_backups(state, now=T0 + timedelta(minutes=5)))
     assert summaries(state, "error") == ["Gcore no está sirviendo example.com: example.com: no response from the "
                                          "Gcore edge (TimeoutError)"]
-    asyncio.run(tasks.watch_gcore(state, now=T0 + timedelta(minutes=10)))
+    asyncio.run(tasks.watch_backups(state, now=T0 + timedelta(minutes=10)))
     assert len(summaries(state, "error")) == 1  # once, not every check
     result[0] = None
-    asyncio.run(tasks.watch_gcore(state, now=T0 + timedelta(minutes=15)))
+    asyncio.run(tasks.watch_backups(state, now=T0 + timedelta(minutes=15)))
     assert summaries(state)[0] == "Gcore vuelve a servir example.com (falló durante 15 min)"
     assert not alerts.active(state, "gcore_serving:")
 
@@ -364,10 +364,10 @@ def test_gcore_watch_skips_domains_on_cloudflare(client, monkeypatch):
     state.resolutions = {h: Resolution(h, (CF_IP,), None, "cloudflare") for h in ("example.com", "www.example.com")}
     called = []
 
-    async def check(state_, name):
+    async def check(state_, name, provider):
         called.append(name)
     monkeypatch.setattr(failover, "check_backup", check)
-    asyncio.run(tasks.watch_gcore(state, now=T0))
+    asyncio.run(tasks.watch_backups(state, now=T0))
     assert called == []
 
 
@@ -378,7 +378,7 @@ def cf_state(make_client, monkeypatch):
     c = make_client(ORIGIN_VPS1_IPV4="192.0.2.10")
     state = c.app.state.mc
     cred = state.creds.add("cloudflare", "Main", "cf-token-123456")
-    state.store.set_credentials("example.com", cred, None)
+    state.store.set_credentials("example.com", cred)
     state.reload()
     result = {"fail": True}
 

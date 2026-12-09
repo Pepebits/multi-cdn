@@ -12,6 +12,7 @@ import dns.resolver
 import pytest
 
 from app.engine import failover
+from app.providers import edge as edge_mod
 from app.providers import gcore
 from app.signals import dnscheck
 from app.signals.hayahora import parse_feed
@@ -108,7 +109,7 @@ def edge(monkeypatch, behaviour: dict[str, object]):
 
 def test_probe_edge_ok_uses_the_real_hostname_as_sni(monkeypatch):
     tried = edge(monkeypatch, {"5.188.126.61": b"HTTP/1.1 200 OK\r\n"})
-    ok, detail = asyncio.run(gcore.probe_edge("cl-test.gcorecdn.com", "example.com"))
+    ok, detail = asyncio.run(edge_mod.probe_edge("cl-test.gcorecdn.com", "example.com", cdn="Gcore"))
     assert ok and "HTTP 200" in detail and "5.188.126.61" in detail
     assert tried == [("5.188.126.61", "example.com")]
 
@@ -116,7 +117,7 @@ def test_probe_edge_ok_uses_the_real_hostname_as_sni(monkeypatch):
 def test_probe_edge_prefers_ipv4_and_falls_back(monkeypatch):
     tried = edge(monkeypatch, {"2001:db8::1": b"HTTP/1.1 200 OK\r\n", "5.188.126.61": ConnectionRefusedError(),
                                "5.188.126.62": b"HTTP/1.1 200 OK\r\n"})
-    ok, _ = asyncio.run(gcore.probe_edge("cl-test.gcorecdn.com", "example.com"))
+    ok, _ = asyncio.run(edge_mod.probe_edge("cl-test.gcorecdn.com", "example.com", cdn="Gcore"))
     assert ok and [ip for ip, _ in tried] == ["5.188.126.61", "5.188.126.62"]
 
 
@@ -131,7 +132,7 @@ CERT_ERROR.verify_message = "certificate has expired"  # set by the ssl module o
 ])
 def test_probe_edge_failures(monkeypatch, result, ok, words):
     edge(monkeypatch, {"5.188.126.61": result})
-    got_ok, detail = asyncio.run(gcore.probe_edge("cl-test.gcorecdn.com", "example.com"))
+    got_ok, detail = asyncio.run(edge_mod.probe_edge("cl-test.gcorecdn.com", "example.com", cdn="Gcore"))
     assert got_ok is ok and words in detail
 
 
@@ -139,11 +140,12 @@ def test_probe_all_edges_fails_if_any_point_of_presence_fails(monkeypatch):
     async def ipv4s(edge_host):
         return ["5.188.126.61", "5.188.126.62"]
 
-    async def probe(ip, host, timeout=15):
+    async def probe(ip, host, timeout=15, *, cdn):
         return (ip != "5.188.126.62"), f"{host} via {ip}"
-    monkeypatch.setattr(gcore, "edge_ipv4s", ipv4s)
-    monkeypatch.setattr(gcore, "probe_edge", probe)
-    assert asyncio.run(gcore.probe_all_edges("cl-test.gcorecdn.com", "example.com")) == (False, "example.com via 5.188.126.62")
+    monkeypatch.setattr(edge_mod, "edge_ipv4s", ipv4s)
+    monkeypatch.setattr(edge_mod, "probe_edge", probe)
+    assert asyncio.run(edge_mod.probe_all_edges("cl-test.gcorecdn.com", "example.com", cdn="Gcore")) == \
+        (False, "example.com via 5.188.126.62")
 
 
 # ---------------------------------------------------------------- check_backup
@@ -153,7 +155,7 @@ def ready(client, monkeypatch):
     """example.com prepared on Gcore; every check passes unless a test changes `result`."""
     state = client.app.state.mc
     gc = state.creds.add("gcore", "GC", "gc-token-123456")
-    state.store.set_credentials("example.com", None, gc)
+    state.store.set_credentials("example.com", None, {"gcore": gc})
     state.store.set_gcore("example.com", 33, 22, datetime(2027, 2, 1, tzinfo=UTC).isoformat(),
                           "cl-test.gcorecdn.com", ["example.com", "www.example.com"])
     state.reload()
@@ -165,17 +167,17 @@ def ready(client, monkeypatch):
     async def ipv4s(edge_host):
         return result["ips"]
 
-    async def probe(edge_host, host, timeout=15):
+    async def probe(edge_host, host, timeout=15, *, cdn):
         return result["probe"]
     monkeypatch.setattr(gcore, "resource_status", status)
-    monkeypatch.setattr(gcore, "edge_ipv4s", ipv4s)
-    monkeypatch.setattr(gcore, "probe_all_edges", probe)
+    monkeypatch.setattr(edge_mod, "edge_ipv4s", ipv4s)
+    monkeypatch.setattr(edge_mod, "probe_all_edges", probe)
     state.check = result
     return state
 
 
 def check(state):
-    return asyncio.run(failover.check_backup(state, "example.com"))
+    return asyncio.run(failover.check_backup(state, "example.com", "gcore"))
 
 
 def test_check_backup_passes_when_everything_answers(ready):

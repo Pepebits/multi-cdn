@@ -41,15 +41,15 @@
     <h2 id="linea-tiempo">{{ m.icon('calendar') }} {{ _n("Last {n} day", "Last {n} days", tl.days) }}</h2>
     <span class="viz__legend">
       <span class="viz__key"><span class="key key--cloudflare" aria-hidden="true"></span>Cloudflare</span>
-      <span class="viz__key"><span class="key key--gcore" aria-hidden="true"></span>Gcore</span>
-      <span class="viz__key"><span class="key key--blocked" aria-hidden="true"></span>{{ _("Its IPs blocked") }}</span>
+      {% for key, b in BACKUPS.items() %}<span class="viz__key"><span class="key key--{{ key }}" aria-hidden="true"></span>{{ b.label }}</span>
+      {% endfor %}<span class="viz__key"><span class="key key--blocked" aria-hidden="true"></span>{{ _("Its IPs blocked") }}</span>
       <span class="viz__key"><span class="key key--match" aria-hidden="true"></span>{{ _("Match") }}</span>
     </span>
   </div>
   <div class="card__body stack-gap">
     <p class="dtl__summary">
-      {%- if tl.gcore_count %}{{ _n("On Gcore {n} time, {total} in total.", "On Gcore {n} times, {total} in total.", tl.gcore_count, total=tl.gcore_total) }}
-      {%- else %}{{ _("No time on Gcore in these days.") }}{% endif %}
+      {%- if tl.backup_count %}{{ _n("On a backup CDN {n} time, {total} in total.", "On a backup CDN {n} times, {total} in total.", tl.backup_count, total=tl.backup_total) }}
+      {%- else %}{{ _("No time on a backup CDN in these days.") }}{% endif %}
       {% if tl.has_feed and tl.has_ips %}{{ _n("{n} block of its Cloudflare IPs.", "{n} blocks of its Cloudflare IPs.", tl.blocked_count) }}{% endif %}
       {{ _n("{n} match in the calendar.", "{n} matches in the calendar.", tl.match_count) }}
     </p>
@@ -95,21 +95,21 @@
         <li>
           <span class="key key--{{ p.kind }}" aria-hidden="true"></span>
           <span>
-            <strong>{{ {'gcore': _("On Gcore"), 'blocked': _("Cloudflare IPs blocked"), 'match': _("Match")}[p.kind] }}</strong>
+            <strong>{{ _("On {cdn}", cdn=cdn_label(p.kind)) if p.kind in BACKUPS else {'blocked': _("Cloudflare IPs blocked"), 'match': _("Match")}[p.kind] }}</strong>
             {% if p.kind == 'match' %}· {{ p.detail }}{% endif %}
             <br><span class="mono dtl__when">
               {%- if p.start_before %}{{ _("before {date}", date=p.start|when_text) }}{% else %}{{ p.start|when }}{% endif %}
-              {%- if p.kind != 'match' %} → {% if p.end %}{{ p.end|when }}{% else %}<strong>{{ _("still on Gcore") if p.kind == 'gcore' else _("still blocked") }}</strong>{% endif %}
+              {%- if p.kind != 'match' %} → {% if p.end %}{{ p.end|when }}{% else %}<strong>{{ _("still on {cdn}", cdn=cdn_label(p.kind)) if p.kind in BACKUPS else _("still blocked") }}</strong>{% endif %}
               · {{ tl.fmt_duration(p.duration(tl.now)) }}{% if p.start_before %}+{% endif %}{% endif -%}
             </span>
-            {% if p.kind == 'gcore' %}<br><span class="muted">{{ _("Switch: {who}", who=who(p.actor)) }}{% if p.ended_by %} · {{ _("return: {who}", who=who(p.ended_by)) }}{% endif %}</span>{% endif %}
+            {% if p.kind in BACKUPS %}<br><span class="muted">{{ _("Switch: {who}", who=who(p.actor)) }}{% if p.ended_by %} · {{ _("return: {who}", who=who(p.ended_by)) }}{% endif %}</span>{% endif %}
             {% if p.kind == 'blocked' %}<br><span class="muted">{{ _n("up to {n} ISP at once", "up to {n} ISPs at once", p.detail|int) }}</span>{% endif %}
           </span>
         </li>
         {% endfor %}
       </ul>
       {% else %}
-      <p class="empty">{{ _("Nothing in these days: no time on Gcore, no blocks and no matches.") }}</p>
+      <p class="empty">{{ _("Nothing in these days: no time on a backup CDN, no blocks and no matches.") }}</p>
       {% endif %}
     </details>
   </div>

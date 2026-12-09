@@ -34,7 +34,7 @@ def st(client, monkeypatch):
     """example.com preparado en Gcore, con credencial de Cloudflare y resolviendo a Cloudflare."""
     state = client.app.state.mc
     cf_id = state.creds.add("cloudflare", "CF", "cf-token-123456")
-    state.store.set_credentials("example.com", cf_id, None)
+    state.store.set_credentials("example.com", cf_id)
     state.store.set_gcore("example.com", 33, 22, (T0 + timedelta(days=80)).isoformat(), "cl-test.gcorecdn.com",
                           ["example.com", "www.example.com"])
     state.store.upsert_domain("example.net", policy="manual", priority="low")
@@ -43,7 +43,7 @@ def st(client, monkeypatch):
     state.dns_checked_at = state.cf_sync_at = T0
     checks = []
 
-    async def ok(state_, name):
+    async def ok(state_, name, provider):
         checks.append(name)
         return None
     monkeypatch.setattr(failover, "check_backup", ok)
@@ -96,7 +96,7 @@ def test_stale_feed_or_disabled_engine_does_nothing(st):
 
 
 def test_failed_backup_check_keeps_cloudflare_and_alerts_once(st, monkeypatch):
-    async def broken(state_, name):
+    async def broken(state_, name, provider):
         return "example.com: HTTP 502 vía Gcore"
     monkeypatch.setattr(failover, "check_backup", broken)
     st.feed = feed(True)
@@ -265,19 +265,19 @@ def test_cli_origin_secrets_fingerprints_caddy_file_and_rotation(tmp_path, monke
     assert "huella" in out and "no se muestran" in out
     cli.main(["secretos-origen", "--caddy"])
     first = values(capsys.readouterr().out)
-    assert len(first) == 2 and first[0] != first[1]
+    assert len(first) == 3 and len(set(first)) == 3  # Cloudflare, Gcore and Fastly, each its own
     cli.main(["secretos-origen", "--caddy"])
     assert values(capsys.readouterr().out) == first  # estable
     cli.main(["rotar-secreto-origen", "gcore"])
     capsys.readouterr()
     cli.main(["secretos-origen", "--caddy"])
     rotating = values(capsys.readouterr().out)
-    assert len(rotating) == 3 and first[1] in rotating  # el anterior sigue aceptado
+    assert len(rotating) == 4 and first[1] in rotating  # el anterior sigue aceptado
     cli.main(["retirar-secreto-anterior", "gcore"])
     capsys.readouterr()
     cli.main(["secretos-origen", "--caddy"])
     final = values(capsys.readouterr().out)
-    assert len(final) == 2 and first[1] not in final and first[0] in final
+    assert len(final) == 3 and first[1] not in final and first[0] in final and first[2] in final
 
 def test_panel_shows_engine_state_and_global_switch(st, client):
     page = client.get("/dominios/example.com").text
@@ -488,7 +488,7 @@ def test_resume_a_domain_paused_by_an_older_version(st):
 def test_same_failure_alerts_again_after_the_need_to_switch_ends(st, monkeypatch):
     calls = iter(["edge HTTP 502", "edge timeout", "edge HTTP 502"])
 
-    async def broken(state_, name):
+    async def broken(state_, name, provider):
         return next(calls)
     monkeypatch.setattr(failover, "check_backup", broken)
     errors = lambda: [e for e in st.events.list(limit=20) if e.kind == "error"]  # noqa: E731
@@ -517,7 +517,7 @@ def test_hold_written_by_another_process_is_respected(st):
 
 
 def test_maintenance_set_while_checking_gcore_stops_the_switch(st, monkeypatch):
-    async def slow_check(state_, name):
+    async def slow_check(state_, name, provider):
         state_.engine.maintenance(name, None)  # el usuario pausa mientras se comprueba Gcore
         return None
     monkeypatch.setattr(failover, "check_backup", slow_check)
@@ -572,7 +572,7 @@ def test_delete_refuses_removing_gcore_resource_while_served_by_gcore(st, client
     monkeypatch.setattr(gcore, "delete_resource", fake_delete)
     st.resolutions = {h: Resolution(h, ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore") for h in ("example.com", "www.example.com")}
     r = client.post("/dominios/example.com/eliminar", data={"confirm": "example.com", "dns_action": "cloudflare",
-                                                             "delete_gcore": "1"}, follow_redirects=True)
+                                                             "delete_backups": "1"}, follow_redirects=True)
     assert not deleted and "example.com" in st.inventory.domains and "aún no está en Cloudflare" in r.text
 
 
@@ -623,11 +623,11 @@ def test_auto_domain_that_cannot_switch_alerts_once_after_30_min(st):
     evs = not_ready(st)
     assert len(evs) == 1 and evs[0].kind == "alert"
     assert evs[0].summary == ("El cambio automático no puede actuar en este dominio: sin credencial de Cloudflare, "
-                              "sin zona de Cloudflare, sin preparar en Gcore. Durante un bloqueo se quedaría en Cloudflare")
+                              "sin zona de Cloudflare, sin preparar en ningún CDN de respaldo. Durante un bloqueo se quedaría en Cloudflare")
     assert failover.describe(st, "example.net")["text"].startswith("No puede cambiar automáticamente: sin credencial")
     # A different reason alerts again
     cf_id = st.inventory.domains["example.com"].cloudflare_credential
-    st.store.set_credentials("example.net", cf_id, None)
+    st.store.set_credentials("example.net", cf_id)
     st.reload()
     run(st, T0 + timedelta(minutes=45))
     evs = not_ready(st)
@@ -759,14 +759,14 @@ def test_domains_are_checked_at_the_same_time(st, monkeypatch):
     """A slow Gcore check on one domain must not delay the switch of another."""
     cf_id = st.inventory.domains["example.com"].cloudflare_credential
     st.store.upsert_domain("example.net", policy="reactive", priority="low", zone_id="0" * 32)
-    st.store.set_credentials("example.net", cf_id, None)
+    st.store.set_credentials("example.net", cf_id)
     st.store.set_gcore("example.net", 34, 23, (T0 + timedelta(days=80)).isoformat(), "cl-test2.gcorecdn.com",
                        ["example.net"])
     st.reload()
     st.resolutions["example.net"] = Resolution("example.net", (CF_IP,), None, "cloudflare")
     started = []
 
-    async def both_must_start(state_, name):
+    async def both_must_start(state_, name, provider):
         started.append(name)
         for _ in range(50):  # sequential checks would never see the other domain start
             if len(started) == 2:

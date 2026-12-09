@@ -29,8 +29,8 @@ def test_add_domain_and_configure_gcore_then_simulated_switch(client):
     page = client.get("/dominios/example.org").text
     assert "www.example.org" in page
     client.post("/dominios/example.org/hostnames", data={
-        "server:example.org": "vps-1", "gcore:example.org": "example-org.a.gcdn.co", "failover:example.org": "1",
-        "server:www.example.org": "vps-1", "gcore:www.example.org": "example-org.a.gcdn.co", "failover:www.example.org": "1",
+        "server:example.org": "vps-1", "target:gcore:example.org": "example-org.a.gcdn.co", "failover:example.org": "1",
+        "server:www.example.org": "vps-1", "target:gcore:www.example.org": "example-org.a.gcdn.co", "failover:www.example.org": "1",
     })
     r = client.post("/dominios/example.org/cambiar", data={"target": "gcore", "confirm": "example.org"}, follow_redirects=False)
     assert "simulado" in r.headers["location"]
@@ -251,8 +251,8 @@ def test_return_to_cloudflare_restores_original_records(client):
 def test_excluded_hostname_is_never_switched(client):
     state = client.app.state.mc
     client.post("/dominios/example.com/hostnames", data={
-        "server:example.com": "vps-1", "gcore:example.com": "cl-x.gcorecdn.com", "failover:example.com": "1",
-        "server:www.example.com": "vps-1", "gcore:www.example.com": "",  # sin destino y sin marcar
+        "server:example.com": "vps-1", "target:gcore:example.com": "cl-x.gcorecdn.com", "failover:example.com": "1",
+        "server:www.example.com": "vps-1", "target:gcore:www.example.com": "",  # sin destino y sin marcar
     })
     hosts = {h.name: h for h in state.inventory.domains["example.com"].hostnames}
     assert hosts["example.com"].failover and not hosts["www.example.com"].failover
@@ -282,7 +282,7 @@ def test_remove_hostname_asks_first_and_is_refused_while_on_gcore(client):
     assert 'action="/dominios/example.com/hostnames/www.example.com/quitar"' in page
     state.resolutions = {"www.example.com": Resolution("www.example.com", ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore")}
     r = client.post("/dominios/example.com/hostnames/www.example.com/quitar", follow_redirects=True)
-    assert "se sirve ahora por Gcore" in r.text
+    assert "se sirve ahora por un CDN de respaldo" in r.text
     assert len(state.inventory.domains["example.com"].hostnames) == 2
 
 

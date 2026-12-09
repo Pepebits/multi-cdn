@@ -7,12 +7,12 @@ Usage (the Spanish names of 0.1.0 still work as aliases):
   python -m app.cli close-sessions [<user>]
   python -m app.cli list-users
   python -m app.cli origin-secrets [--caddy|--show]     (X-Origin-Auth fingerprints, Caddy file)
-  python -m app.cli rotate-origin-secret cloudflare|gcore
-  python -m app.cli retire-previous-secret cloudflare|gcore
+  python -m app.cli rotate-origin-secret cloudflare|gcore|fastly
+  python -m app.cli retire-previous-secret cloudflare|gcore|fastly
   python -m app.cli backup [<file>]
   python -m app.cli restore-check <file>                (would this backup bring the panel back?)
   python -m app.cli status                              (where each domain is served)
-  python -m app.cli switch <domain> gcore|cloudflare [--yes] [--force]
+  python -m app.cli switch <domain> gcore|fastly|cloudflare [--yes] [--force]
   python -m app.cli migrate-secrets [<.env> [<config/secrets.env>]]   (deploy/install.sh runs it)
 """
 
@@ -27,6 +27,7 @@ from .auth import PASSWORD_MIN, AuthStore
 from .config import load_dotenv
 from .db import EventStore
 from .i18n import tn, tnn
+from .providers import backups
 from .secrets_store import SecretStore
 
 
@@ -100,19 +101,19 @@ def _parser() -> argparse.ArgumentParser:
     so.add_argument("--show", "--mostrar", dest="show", action="store_true",
                     help="show the values (to configure a CDN by hand)")
     add("rotate-origin-secret", "new origin secret for a CDN (the previous one stays accepted)").add_argument(
-        "cdn", choices=["cloudflare", "gcore"])
+        "cdn", choices=["cloudflare", *backups.BACKUPS])
     add("retire-previous-secret", "stop accepting a CDN's previous origin secret").add_argument(
-        "cdn", choices=["cloudflare", "gcore"])
+        "cdn", choices=["cloudflare", *backups.BACKUPS])
     add("backup", "back up the database").add_argument("destination", nargs="?")
     add("restore-check", "check that a backup opens and its secrets decrypt with this master key (read-only)"
         ).add_argument("file")
     add("status", "where each domain is being served")
     sw = add("switch", "switch a domain's CDN without the panel")
     sw.add_argument("domain")
-    sw.add_argument("target", choices=["gcore", "cloudflare"])
+    sw.add_argument("target", choices=[*backups.BACKUPS, "cloudflare"])
     sw.add_argument("--yes", "--si", dest="yes", action="store_true", help="do not ask for confirmation")
     sw.add_argument("--force", "--forzar", dest="force", action="store_true",
-                    help="move to Gcore even if the pre-check fails")
+                    help="move to the backup CDN even if the pre-check fails")
     add("emergency-sheet", "how to switch each domain by hand in Cloudflare (no origin IP in it)")
     ms = add("migrate-secrets", "move the panel-managed variables from .env to config/secrets.env (0.3.1)")
     ms.add_argument("env_file", nargs="?", default=".env")
@@ -187,15 +188,15 @@ def main(argv: list[str] | None = None) -> int:
     auth, events = _store()
 
     if args.cmd in ("origin-secrets", "rotate-origin-secret", "retire-previous-secret"):
-        from .gcore_setup import (caddy_origin_snippet, fingerprint, origin_secret, retire_previous_secret,
-                                  rotate_origin_secret)
+        from .backup_setup import (caddy_origin_snippet, fingerprint, origin_cdns, origin_secret,
+                                   retire_previous_secret, rotate_origin_secret)
         secrets = SecretStore(os.environ.get("MULTICDN_DB", "data/multicdn.db"))
         if args.cmd == "rotate-origin-secret":
             rotate_origin_secret(secrets, args.cdn)
             events.add(actor="cli", kind="config",
                        summary=tn("Origin secret for {cdn} rotated (the previous one is still accepted)", cdn=args.cdn))
             print(tn("New secret for {cdn}. Now: regenerate the Caddy file (--caddy) and reload it,", cdn=args.cdn))
-            print(tn("apply the secret on that CDN (panel: «Apply on Cloudflare» or «Update on Gcore») and, when"))
+            print(tn("apply the secret on that CDN (panel: «Apply on Cloudflare», or «Update» on the backup CDN) and, when"))
             print(tn("all its domains are up to date, retire the previous one: retire-previous-secret {cdn}",
                      cdn=args.cdn))
             return 0
@@ -209,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.caddy:
             print(caddy_origin_snippet(secrets), end="")
             return 0
-        for cdn in ("cloudflare", "gcore"):
+        for cdn in origin_cdns():
             value = origin_secret(secrets, cdn)
             prev = secrets.get(f"origin_auth:{cdn}:anterior")
             line = tn("{cdn} fingerprint {fingerprint}", cdn=f"{cdn:10}", fingerprint=fingerprint(value))

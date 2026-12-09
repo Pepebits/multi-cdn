@@ -50,7 +50,7 @@ def test_inventory_roundtrip_keeps_origin_out_of_plain_tables(stores):
     db, secrets, inv = stores
     inv.upsert_server("vps-1", "192.0.2.10", None)
     inv.upsert_domain("Example.COM.", policy="preventive", priority="critical")
-    inv.upsert_hostname("example.com", "www.example.com", server="vps-1", gcore_target="example-com.a.gcdn.co")
+    inv.upsert_hostname("example.com", "www.example.com", server="vps-1", targets={"gcore": "example-com.a.gcdn.co"})
     loaded = inv.load()
     assert loaded.origin_ips == {"192.0.2.10"}
     assert loaded.domains["example.com"].hostnames[0].gcore_target == "example-com.a.gcdn.co"

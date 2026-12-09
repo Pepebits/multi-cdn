@@ -14,11 +14,12 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from .. import alerts, envfile, envparse, error_reporting, heartbeat, i18n, notify
 from ..credentials import ENV_TOKENS, PROVIDERS
 from ..engine import failover
-from ..gcore_usage import refresh_usage
+from .. import usage as usage_mod
+from ..usage import refresh_usage
 from ..i18n import N_, tn, tr, trn
 from ..inventory_store import origin_key
 from ..providers import cloudflare as cf
-from ..providers import backups, gcore
+from ..providers import backups
 from ..secrets_store import CREDENTIALS
 from ..state import State
 from ..tasks import (
@@ -82,7 +83,7 @@ async def _check_credential(s: State, cred_id: int) -> tuple[bool, str]:
                 s.reload()
                 await refresh_cloudflare(s)
     else:
-        ok, msg = await gcore.verify_token(secret)
+        ok, msg = await backups.adapter(cred.provider).verify_token(secret)
         scope = None
         if ok and os.environ.get("MULTICDN_OFFLINE") != "1":
             spawn(refresh_usage(s))
@@ -99,7 +100,7 @@ async def ajustes_cuentas(request: Request):
         creds.append((c, s.creds.usage(c.id),
                       _env_view(info["source"], info["at"], info["env"], info["state"], info["error"])))
     return _settings_page(request, "cuentas", "ajustes_cuentas.html", creds=creds, providers=PROVIDERS,
-                          key_on_disk=s.secrets.key_on_disk, usage=s.gcore_usage, env_removed=s.creds.env_removed())
+                          key_on_disk=s.secrets.key_on_disk, usage=s.usage, env_removed=s.creds.env_removed())
 
 
 @router.post("/ajustes/cuentas")
@@ -233,7 +234,7 @@ async def servidor_editar(request: Request, server_id: str, new_id: str = Form(.
 
 
 def hostnames_on_backup(s: State, server_id: str) -> list[str]:
-    """Hostnames of this server that are on Gcore now (public DNS or the live Cloudflare record):
+    """Hostnames of this server that are on a backup CDN now (public DNS or the live Cloudflare record):
     returning them to Cloudflare needs the origin IP."""
     return sorted(h.name for d in s.inventory.domains.values() for h in d.hostnames
                   if h.server == server_id and (((r := s.resolutions.get(h.name)) and backups.is_backup(r.provider))
@@ -247,8 +248,8 @@ async def servidor_quitar_ip(request: Request, server_id: str):
         raise HTTPException(404)
     if on_backup := hostnames_on_backup(s, server_id):
         return _card(request.url_for("ajustes_servidores"), f"servidor-{server_id}", error=trn(
-            "{hostnames} is served by Gcore now and needs this IP to go back to Cloudflare: switch it back first",
-            "{hostnames} are served by Gcore now and need this IP to go back to Cloudflare: switch them back first",
+            "{hostnames} is served by a backup CDN now and needs this IP to go back to Cloudflare: switch it back first",
+            "{hostnames} are served by a backup CDN now and need this IP to go back to Cloudflare: switch them back first",
             len(on_backup), hostnames=", ".join(on_backup)))
     s.secrets.delete(origin_key(server_id))
     s.events.add(actor=_actor(request), kind="config", summary=tn("Server {server}: origin IP removed", server=server_id))
@@ -279,7 +280,7 @@ async def ajustes_notificaciones(request: Request):
     return _settings_page(request, "notificaciones", "ajustes_notificaciones.html",
                           fields={f.name: f for f in s.secrets.all_status()}, beat=s.last_beat,
                           beat_failures=[tr(x) for x in failures], beat_notes=[tr(x) for x in notes],
-                          notify_lang=i18n.notify_lang(), quota_gb=s.events.get_setting("gcore_quota_gb"),
+                          notify_lang=i18n.notify_lang(), plans=_plans(s),
                           weekly_summary=bool(s.events.get_setting("weekly_summary")))
 
 
@@ -380,19 +381,44 @@ async def idioma_guardar(request: Request, lang: str = Form("")):
     return _card(url, "idioma", ok=tr("Language of history and alerts saved: {language}", language=i18n.LANGS[code]))
 
 
+def _plans(s) -> dict[str, dict]:
+    out = {}
+    for key, pub in usage_mod.PUBLISHED.items():
+        g = s.events.get_setting
+        out[key] = {"published": pub, "allowance": usage_mod.allowance(s.events, key),
+                    "quota_gb": g(f"{key}_quota_gb"), "requests_m": g(f"{key}_requests_m"),
+                    "tls_domains": g(f"{key}_tls_domains") if pub.tls_domains is not None else None}
+    return out
+
+
 @router.post("/ajustes/notificaciones/cuota")
 @router.post("/ajustes/operacion/cuota")  # before 0.3.1
-async def cuota_guardar(request: Request, gcore_quota_gb: int = Form(...)):
+async def cuota_guardar(request: Request, cdn: str = Form("gcore"), plan: int = Form(1),
+                        quota_gb: int | None = Form(None), requests_m: int | None = Form(None),
+                        tls_domains: int | None = Form(None), gcore_quota_gb: int | None = Form(None)):
     s = _state(request)
+    provider = cdn
     url = request.url_for("ajustes_notificaciones")
+    if provider not in usage_mod.PUBLISHED or plan not in (0, 1):
+        return _card(url, "cuota", error=tr("Invalid option"))
+    if gcore_quota_gb is not None:  # the form before plans: only Gcore's traffic
+        quota_gb = gcore_quota_gb
+    values = {"plan": plan, "quota_gb": quota_gb, "requests_m": requests_m,
+              "tls_domains": tls_domains if usage_mod.PUBLISHED[provider].tls_domains is not None else None}
     try:
-        s.events.set_setting("gcore_quota_gb", gcore_quota_gb)
+        for name, value in values.items():
+            if value is not None:
+                s.events.set_setting(f"{provider}_{name}", value)
     except ValueError as exc:
         return _card(url, "cuota", error=tr("Quota: {error}", error=exc))
-    s.events.add(actor=_actor(request), kind="config", summary=tn("Gcore monthly quota: {gb} GB", gb=gcore_quota_gb))
+    a = usage_mod.allowance(s.events, provider)
+    cdn = backups.label(provider)
+    s.events.add(actor=_actor(request), kind="config",
+                 summary=tn("{cdn} plan: {gb} GB a month", cdn=cdn, gb=a.traffic_gb)
+                 + (" (" + tn("custom") + ")" if a.custom else ""))
     if os.environ.get("MULTICDN_OFFLINE") != "1":
         spawn(refresh_usage(s))
-    return _card(url, "cuota", ok=tr("Quota saved: {gb} GB per month", gb=gcore_quota_gb))
+    return _card(url, "cuota", ok=tr("{cdn} plan saved: {gb} GB per month", cdn=cdn, gb=a.traffic_gb))
 
 
 def _field_card(name: str) -> str:
@@ -450,7 +476,7 @@ async def notificacion_probar(request: Request, canal: str):
 FEED_REASONS = {
     "feed": N_("feed failing"),
     "calendar": N_("no match calendar"),
-    "gcore": N_("domain on Gcore"),
+    "backup": N_("domain on a backup CDN"),
     "blocks": N_("blocks underway"),
 }
 

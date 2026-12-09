@@ -11,9 +11,9 @@ from fastapi.responses import HTMLResponse
 
 from .. import i18n
 from ..engine import failover
-from ..gcore_usage import human as human_bytes
+from ..usage import human as human_bytes
 from ..i18n import N_, tr
-from ..providers import backups, gcore
+from ..providers import backups
 from ..signals import calendar as match_calendar
 from ..signals import hayahora
 from ..state import State
@@ -42,7 +42,7 @@ async def historial(request: Request, dominio: str | None = None, actor: str | N
 # ---------------------------------------------------------------- Estadísticas
 
 STATS_CACHE_TTL = timedelta(minutes=30)
-CDN_LABEL = {"cloudflare": "Cloudflare", "gcore": "Gcore", "mixed": N_("Mixed"), "unknown": N_("No data")}
+CDN_LABEL = {"cloudflare": "Cloudflare", "mixed": N_("Mixed"), "unknown": N_("No data")}
 
 
 async def _cached(state: State, key, factory):
@@ -71,25 +71,32 @@ async def _stats_matches(s: State, start: datetime, end: datetime) -> tuple[list
 
 
 async def _stats_traffic(s: State, start: datetime, end: datetime) -> tuple[dict, str | None]:
-    """Tráfico diario por dominio (suma de todas las cuentas de Gcore)."""
+    """Tráfico diario por dominio: la suma de todos los CDN de respaldo y sus cuentas."""
     if os.environ.get("MULTICDN_OFFLINE") == "1":
         return {}, None
-    by_resource: dict[int, list] = {}
+    by_resource: dict[tuple[str, str], list] = {}
     errors = []
-    for cred in s.creds.list("gcore"):
-        token = s.creds.secret(cred.id)
-        if not token:
-            errors.append(f"{cred.label}: {tr('the credential cannot be decrypted')}")
+    for provider in backups.BACKUPS:
+        adapter = backups.adapter(provider)
+        if not hasattr(adapter, "traffic_series"):
             continue
-        secret: str = token  # narrowed for the lambda below
-        try:
-            by_resource |= await _cached(s, ("gc", cred.id, start.date()), lambda: gcore.traffic_series(secret, start, end))  # noqa: B023 (awaited here)
-        except (RuntimeError, httpx.HTTPError) as exc:
-            errors.append(f"{cred.label}: {exc}")
-    names = {d.gcore_resource_id: n for n, d in s.inventory.domains.items() if d.gcore_resource_id}
+        for cred in s.creds.list(provider):
+            token = s.creds.secret(cred.id)
+            if not token:
+                errors.append(f"{cred.label}: {tr('the credential cannot be decrypted')}")
+                continue
+            secret: str = token  # narrowed for the lambda below
+            try:
+                series = await _cached(s, (provider, cred.id, start.date()),
+                                       lambda: adapter.traffic_series(secret, start, end))  # noqa: B023 (awaited here)
+            except (RuntimeError, httpx.HTTPError) as exc:
+                errors.append(f"{cred.label}: {exc}")
+                continue
+            by_resource |= {(provider, str(rid)): rows for rid, rows in series.items()}
+    names = {(b.provider, str(b.resource_id)): n for n, d in s.inventory.domains.items() for b in d.backups if b.resource_id}
     out: dict[str, dict] = {}
-    for rid, rows in by_resource.items():
-        name = names.get(rid) or tr("other resources")
+    for key, rows in by_resource.items():
+        name = names.get(key) or tr("other resources")
         for day, value in rows:
             out.setdefault(name, {})
             out[name][day.date()] = out[name].get(day.date(), 0) + value

@@ -49,7 +49,7 @@ def test_settings_show_status_and_switch_requests_refresh(client):
     assert "1000 IPv4 · 850 IPv6" in page and "Al día" in page
     state = client.app.state.mc
     cf = state.creds.add("cloudflare", "CF", "cf-token-123456")
-    state.store.set_credentials("example.com", cf, None)
+    state.store.set_credentials("example.com", cf)
     state.store.set_gcore("example.com", 33, 22, "2027-01-01T00:00:00+00:00", "cl-test.gcorecdn.com",
                           ["example.com", "www.example.com"])
     state.reload()

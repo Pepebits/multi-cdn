@@ -22,9 +22,9 @@
   <div class="card__head"><h2 id="automatico">{{ m.icon('switch') }} {{ _("Automatic CDN switching") }}</h2><span class="pill {{ 'pill--free' if auto_on else 'pill--nodata' }}">{{ _('Enabled') if auto_on else _('Disabled') }}</span></div>
   {{ m.card_flash(flash, 'automatico') }}
   <div class="card__body stack-gap">
-    <p class="card__intro">{{ _m("Each domain with the <strong>reactive</strong> policy switches to Gcore when its Cloudflare IPs are blocked. With the <strong>preventive</strong> policy, also on a mass block and ahead of each LaLiga or LaLiga Hypermotion match. Before switching it checks that Gcore serves each hostname. It returns to Cloudflare after a while without blocks. Both times are set per priority in <a href=\"#tiempos\">Switching times</a>.") }}</p>
+    <p class="card__intro">{{ _m("Each domain with the <strong>reactive</strong> policy switches to its backup CDN when its Cloudflare IPs are blocked. With the <strong>preventive</strong> policy, also on a mass block and ahead of each LaLiga or LaLiga Hypermotion match. Before switching it checks that the backup CDN serves each hostname, and tries the next backup in the domain's order if not. It returns to Cloudflare after a while without blocks. Both times are set per priority in <a href=\"#tiempos\">Switching times</a>.") }}</p>
   </div>
-  <div class="card__foot actions-end">{{ m.more("automatico-help", _m("At least 15 min between switches; after 4 switches in 6 h that domain stays on Gcore until the 6 h have passed (going to Gcore is never held back). A manual switch pauses it for 1 h. The <strong>manual</strong> policy never changes anything. With the feed down it can switch to Gcore for a match, but it does not return until the feed confirms there is no block. In dry run mode switches are only recorded.")) }}
+  <div class="card__foot actions-end">{{ m.more("automatico-help", _m("At least 15 min between switches; after 4 switches in 6 h that domain stays on its backup CDN until the 6 h have passed (going to the backup is never held back). A manual switch pauses it for 1 h. The <strong>manual</strong> policy never changes anything. With the feed down it can switch to the backup for a match, but it does not return until the feed confirms there is no block. In dry run mode switches are only recorded.")) }}
     {% if auto_on %}
     <button class="btn" type="button" data-open="auto-off">{{ m.icon('pause') }} {{ _("Disable for all domains") }}</button>
     {% else %}
@@ -36,7 +36,7 @@
 {% if auto_on %}
 {{ m.confirm('auto-off', _('Disable automatic switching'),
    (_n('{n} domain stops switching on its own.', '{n} domains stop switching on their own.', auto_count) if auto_count else _('No domain can switch on its own right now (none has the reactive or preventive policy with a Cloudflare credential); nothing changes until it is enabled again.')) ~ ' ' ~
-   (_n('{n} of them is on Gcore now and stays there until you return it to Cloudflare.', '{n} of them are on Gcore now and stay there until you return them to Cloudflare.', auto_on_gcore) if auto_on_gcore else _('Domains on Gcore stay there until you return them to Cloudflare.')),
+   (_n('{n} of them is on a backup CDN now and stays there until you return it to Cloudflare.', '{n} of them are on a backup CDN now and stay there until you return them to Cloudflare.', auto_on_gcore) if auto_on_gcore else _('Domains on a backup CDN stay there until you return them to Cloudflare.')),
    '/ajustes/cambio/automatico', _('Disable for all domains'), 'pause', true, {'enabled': '0'}) }}
 {% endif %}
 
@@ -59,7 +59,7 @@
         </tbody>
       </table>
     </div>
-    <div class="card__foot actions-end">{{ m.more("tiempos-help", _("The defaults come from two months of block history: blocks start a median of 68 min before kick-off (90 % within the previous 2 h), and a released IP was blocked again within 15 min only 0.05 % of the time. A longer lead protects more of the match at the cost of more time and traffic on Gcore.")) }}
+    <div class="card__foot actions-end">{{ m.more("tiempos-help", _("The defaults come from two months of block history: blocks start a median of 68 min before kick-off (90 % within the previous 2 h), and a released IP was blocked again within 15 min only 0.05 % of the time. A longer lead protects more of the match at the cost of more time and traffic on the backup CDN.")) }}
       <button class="btn" type="button" data-open="tiempos-reset">{{ m.icon('refresh') }} {{ _("Restore defaults") }}</button>
       <button class="btn btn--primary" type="submit">{{ _("Save times") }}</button>
     </div>
@@ -112,7 +112,7 @@
         </div>
       </div>
     </div>
-    <div class="card__foot actions-end">{{ m.more("feed-help", _("It reads every 90 s during a match window (with the longest lead of Switching times), while any hostname is on Gcore, during blocks, without a match calendar and after a failed read. Each read downloads about 0.4 MB. Preventive switching before a match does not depend on this interval.")) }}<button class="btn btn--primary" type="submit">{{ _("Save interval") }}</button></div>
+    <div class="card__foot actions-end">{{ m.more("feed-help", _("It reads every 90 s during a match window (with the longest lead of Switching times), while any hostname is on a backup CDN, during blocks, without a match calendar and after a failed read. Each read downloads about 0.4 MB. Preventive switching before a match does not depend on this interval.")) }}<button class="btn btn--primary" type="submit">{{ _("Save interval") }}</button></div>
   </form>
 </section>
 {% endblock %}

@@ -156,7 +156,7 @@ def columns(days: list[datetime], series: list[dict], start: datetime, end: date
             "xticks": sc.day_ticks(), "left": LEFT, "right": W - RIGHT, "width": W}
 
 
-CDN_KIND_LABEL = {"cloudflare": "Cloudflare", "gcore": "Gcore", "mixed": N_("Mixed"), "unknown": N_("No data")}
+CDN_KIND_LABEL = {"cloudflare": "Cloudflare", "mixed": N_("Mixed"), "unknown": N_("No data")}
 
 
 def domain_lanes(tl: dict) -> dict:

@@ -1,11 +1,12 @@
-"""Conmutación automática Cloudflare ⇄ Gcore.
+"""Conmutación automática Cloudflare ⇄ CDN de respaldo (Gcore, Fastly).
 
 Cada ciclo (tras leer el feed de bloqueos o comprobar el DNS) decide por dominio:
 
-  - Pasar a Gcore si sus IPs de Cloudflare están bloqueadas en alguna operadora
+  - Pasar a un CDN de respaldo si sus IPs de Cloudflare están bloqueadas en alguna operadora
     (política reactiva o preventiva) o si hay un bloqueo masivo de IPs de Cloudflare
-    (solo preventiva). Antes comprueba que Gcore sirve cada hostname (HTTPS contra su
-    borde con el SNI real) y que el borde no figura como bloqueado.
+    (solo preventiva). Los respaldos preparados se prueban en el orden del dominio: el primero
+    que sirve cada hostname (HTTPS contra su borde con el SNI real) y cuyo borde no figura como
+    bloqueado es el elegido.
   - Volver a Cloudflare cuando lleva un tiempo sin ninguna de esas señales (configurable
     por prioridad en Ajustes → Cambio automático; ver DEFAULT_RETURN_AFTER).
 
@@ -13,9 +14,9 @@ Salvaguardas:
   - Política «manual»: nunca cambia nada, solo avisa.
   - Feed caído o desactualizado: no decide nada (ni ir ni volver).
   - Como mínimo 15 min entre cambios de un mismo dominio. Con 4 cambios en 6 h aplaza la
-    vuelta a Cloudflare (se queda en Gcore) y avisa; ir a Gcore nunca se frena por este tope.
+    vuelta a Cloudflare (se queda en el respaldo) y avisa; ir al respaldo nunca se frena por este tope.
   - Un cambio hecho a mano desde el panel pausa el automático de ese dominio 1 h.
-  - Si la comprobación previa de Gcore falla, no cambia: sigue en Cloudflare y avisa
+  - Si la comprobación previa de todos los respaldos falla, no cambia: sigue en Cloudflare y avisa
     (nunca se recurre a exponer el origen).
 """
 
@@ -30,7 +31,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 
 from ..providers import cloudflare as cf
-from ..providers import backups, gcore
+from ..providers import backups, edge
 from ..providers.cloudflare import OriginExposureError, plan_to_backup
 from .. import alerts
 from ..i18n import N_, format_when, notify_lang, tn, tnn, tr
@@ -41,7 +42,7 @@ log = logging.getLogger("multicdn.engine")
 # Tiempos por prioridad, en minutos; se cambian en Ajustes → Cambio automático. Valores por defecto
 # sacados del historial del feed (15/09–08/11/2026, 6.103 fines de bloqueo y 95 partidos):
 #  - una IP liberada se volvió a bloquear en menos de 15 min el 0,05 % de las veces y en menos
-#    de 30 el 0,3 %: esperar más apenas protege y alarga el tiempo en Gcore;
+#    de 30 el 0,3 %: esperar más apenas protege y alarga el tiempo en el respaldo;
 #  - los bloqueos empiezan una mediana de 68 min antes del saque, y el 90 % dentro de las 2 h
 #    previas: con 45 min de antelación el cambio preventivo llegaba tarde la mayoría de veces.
 DEFAULT_RETURN_AFTER = {"critical": 20, "medium": 15, "low": 15}
@@ -84,15 +85,16 @@ def match_lead(state, priority: str) -> timedelta:
     return timing(state, "match_lead", priority)
 
 DNS_BEFORE = {
-    "cloudflare": "Cloudflare proxied", "gcore": "CNAME → Gcore", "origin": N_("A → origin IP (not proxied)"),
+    "cloudflare": "Cloudflare proxied", "origin": N_("A → origin IP (not proxied)"),
     "other": N_("other target"), "unresolved": N_("unresolved"),
+    **{key: f"CNAME → {b.label}" for key, b in backups.BACKUPS.items()},
 }
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS failover_state (
     domain TEXT PRIMARY KEY,
     cf_ips TEXT NOT NULL DEFAULT '[]',     -- IPs de Cloudflare vistas en CF_IP_MEMORY: {ip: última vez} (antes, lista)
-    sim_backup INTEGER,                    -- modo simulación: 1/0 = el motor «cree» que está en Gcore/Cloudflare; NULL = el DNS real
+    sim_backup INTEGER,                    -- modo simulación: 1/0 = el motor «cree» que está en el respaldo/Cloudflare; NULL = el DNS real
     hold_until TEXT,                       -- pausa tras un cambio manual
     paused INTEGER NOT NULL DEFAULT 0,     -- pausa por demasiados cambios: hasta reanudar a mano
     clear_since TEXT,                      -- desde cuándo no hay señales de bloqueo
@@ -167,7 +169,7 @@ class EngineStore:
 
     def held_now(self, domain: str, now: datetime) -> bool:
         """¿Está en pausa según la base de datos? Justo antes de tocar el DNS (otro proceso o una
-        acción del panel ha podido pausarlo mientras se comprobaba Gcore)."""
+        acción del panel ha podido pausarlo mientras se comprobaba el respaldo)."""
         row = self.conn.execute("SELECT paused, hold_until FROM failover_state WHERE domain = ?", (domain,)).fetchone()
         if row is None:
             return False
@@ -200,7 +202,7 @@ class EngineStore:
 
     def remember_ips(self, domain: str, ips: list[str], now: datetime | None = None) -> None:
         """Suma las IPs de Cloudflare vistas ahora y olvida las que llevan CF_IP_MEMORY sin aparecer.
-        Sin IPs (dominio en Gcore) no olvida nada: hacen falta para saber cuándo volver."""
+        Sin IPs (dominio en un respaldo) no olvida nada: hacen falta para saber cuándo volver."""
         if not ips:
             return
         now = now or datetime.now(UTC)
@@ -259,25 +261,77 @@ class SwitchFailed(Exception):
         self.diff = diff
 
 
-async def switch_to_gcore(state, name: str) -> tuple[list, bool]:
-    """Pasa a Gcore los hostnames que conmutan. Devuelve (diff DNS, simulado)."""
+def switch_targets(cfg) -> list[str]:
+    """Backup CDNs with a target for every switchable hostname, in the domain's order (then the
+    registry's, for targets entered by hand without a preparation): a manual switch can use them."""
+    switchable = [h for h in cfg.hostnames if h.failover]
+    if not switchable:
+        return []
+    order = [b.provider for b in cfg.backups]
+    order += [k for k in backups.BACKUPS if k not in order]
+    return [p for p in order if all(h.targets.get(p) for h in switchable)]
+
+
+def ready_backups(cfg) -> list[str]:
+    """The backup CDNs automatic switching can use, in the order they are tried: a target for every
+    switchable hostname and prepared by the panel (a resource it can check on the CDN)."""
+    return [p for p in switch_targets(cfg) if (b := cfg.backup(p)) and b.resource_id]
+
+
+def current_backup(state, cfg) -> str | None:
+    """The backup CDN the domain's switchable hostnames are on (public DNS, else the record on
+    Cloudflare), or None."""
+    cf_live = getattr(state, "cf_live", {})
+    for h in (h for h in cfg.hostnames if h.failover):
+        if (r := state.resolutions.get(h.name)) and backups.is_backup(r.provider):
+            return r.provider
+        if (live := cf_live.get(h.name)) and live.get("backup"):
+            return live["backup"]
+    return None
+
+
+SIM_KEY = "sim_backup_provider:{}"
+
+
+def remember_simulated(state, name: str, provider: str | None) -> None:
+    """Dry run: the backup a simulated switch went to (the real DNS never shows it)."""
+    state.events.set_value(SIM_KEY.format(name), provider or "")
+
+
+def _simulated(state, name: str) -> str | None:
+    if not state.dry_run or not state.engine.get(name).sim_backup:
+        return None
+    value = state.events.get_value(SIM_KEY.format(name))
+    return value if backups.is_backup(value) else None
+
+
+def backup_in_use(state, cfg, name: str | None = None) -> str:
+    """The backup CDN to name for a domain that is (or, simulated, is believed to be) on a backup:
+    the one a simulated switch went to, where its DNS points, else the first one it would use."""
+    return ((name and _simulated(state, name)) or current_backup(state, cfg)
+            or next(iter(switch_targets(cfg)), None) or next(iter(backups.BACKUPS)))
+
+
+async def switch_to_backup(state, name: str, provider: str) -> tuple[list, bool]:
+    """Pasa al CDN de respaldo `provider` los hostnames que conmutan. Devuelve (diff DNS, simulado)."""
     domain = state.inventory.domains[name]
+    cdn = backups.label(provider)
     switchable = [h for h in domain.hostnames if h.failover]
     if not switchable:
         raise SwitchFailed(tn("No hostname is marked to switch"), [])
-    missing = [h.name for h in switchable if not h.gcore_target]
+    missing = [h.name for h in switchable if not h.targets.get(provider)]
     if missing:
-        raise SwitchFailed(tn("Gcore not configured for: {hosts}", hosts=", ".join(missing)), [])
+        raise SwitchFailed(tn("{cdn} not configured for: {hosts}", cdn=cdn, hosts=", ".join(missing)), [])
     from ..firewall_status import request_refresh
-    request_refresh()  # que el firewall tenga los rangos de Gcore al día cuando llegue el tráfico
+    request_refresh()  # que el firewall tenga los rangos del CDN al día cuando llegue el tráfico
     client = state.cloudflare_for(domain)
     diff: list = []
     try:
         for h in switchable:
             before = state.resolutions.get(h.name)
-            if before and before.provider == "gcore" and not client.dry_run:
+            if before and before.provider == provider and not client.dry_run:
                 continue
-            change = plan_to_backup(h.name, h.gcore_target)
+            change = plan_to_backup(h.name, h.targets[provider])
             await client.apply(domain.zone_id, h.cloudflare_record_id, change)
             diff.append([h.name, dns_before(before.provider) if before else tn("unknown"),
                          change.describe()])
@@ -288,14 +342,15 @@ async def switch_to_gcore(state, name: str) -> tuple[list, bool]:
 
 async def return_to_cloudflare(state, name: str, *, force_all: bool = False,
                                only_switchable: bool = False) -> tuple[list, bool]:
-    """Restaura con proxy en Cloudflare los hostnames que se movieron a Gcore (DNS público en
-    Gcore o registro real en Cloudflare hacia Gcore). Uno que resuelve al origen sin proxy solo
+    """Restaura con proxy en Cloudflare los hostnames que se movieron a un respaldo (DNS público en
+    el respaldo o registro real en Cloudflare hacia él). Uno que resuelve al origen sin proxy solo
     se restaura en la vuelta manual; el resto (otro destino, sin resolver) no se toca.
     force_all: en simulación el DNS no ha cambiado; se simula la vuelta de los que conmutan.
     only_switchable: solo los hostnames que conmutan (el motor automático)."""
     domain = state.inventory.domains[name]
     client = state.cloudflare_for(domain)
     cf_live = getattr(state, "cf_live", {})
+    simulated_on = backup_in_use(state, domain, name) if force_all else None
     diff: list = []
     try:
         for h in domain.hostnames:
@@ -311,7 +366,8 @@ async def return_to_cloudflare(state, name: str, *, force_all: bool = False,
             origin = server.origin_ipv4 if server else None
             change = cf.plan_restore(h, str(origin) if origin else None)
             await client.apply(domain.zone_id, h.cloudflare_record_id, change)
-            diff.append([h.name, "CNAME → Gcore" if force_all else dns_before(provider), change.describe()])
+            before = dns_before(simulated_on) if force_all and simulated_on else dns_before(provider)
+            diff.append([h.name, before, change.describe()])
     except (OriginExposureError, ValueError, RuntimeError, httpx.HTTPError) as exc:
         raise SwitchFailed(str(exc) or type(exc).__name__, diff) from exc
     return diff, client.dry_run
@@ -319,41 +375,67 @@ async def return_to_cloudflare(state, name: str, *, force_all: bool = False,
 
 # ---------------------------------------------------------------- comprobaciones previas
 
-async def check_backup(state, name: str) -> str | None:
-    """None si Gcore puede servir el dominio; si no, el motivo.
+async def origin_rejects(state, cfg, provider: str) -> str | None:
+    """Whether the origin refuses this CDN's secret header (403 from Caddy's origin_auth): the CDN
+    would then answer every visitor with 403, which its edge probes count as serving. Asked
+    straight to the origin, like origin_health; None if it accepts it or cannot be asked."""
+    import os
+    from ..backup_setup import origin_secret
+    from ..origin_health import probe
+    if os.environ.get("MULTICDN_OFFLINE") == "1":
+        return None
+    for h in cfg.hostnames:
+        server = state.inventory.servers.get(h.server)
+        if h.failover and h.origin_kind != "tunnel" and server and server.origin_ipv4:
+            _ok, detail = await probe(str(server.origin_ipv4), h.name, {"X-Origin-Auth": origin_secret(state.secrets, provider)})
+            if detail == "HTTP 403":
+                return tn("the origin rejects the {cdn} secret header (HTTP 403): regenerate the Caddy file with "
+                          "origin-secrets --caddy and reload Caddy", cdn=backups.label(provider))
+            return None
+    return None
+
+
+async def check_backup(state, name: str, provider: str) -> str | None:
+    """None si el CDN de respaldo `provider` puede servir el dominio; si no, el motivo.
 
     Una sola IP del borde que falle veta el cambio a propósito: cualquier usuario puede recibir
     cualquiera de ellas, y mandarlo a un borde roto es peor que seguir en Cloudflare."""
     domain = state.inventory.domains[name]
-    token = state.creds.secret(domain.gcore_credential)
-    if token and domain.gcore_resource_id:
+    cdn = backups.label(provider)
+    entry = domain.backup(provider)
+    token = state.creds.secret(entry.credential if entry else None)
+    if token and entry and entry.resource_id:
         try:
-            status = await gcore.resource_status(token, domain.gcore_resource_id)
-        except gcore.GcoreError as exc:
+            status = await backups.adapter(provider).resource_status(token, entry.resource_id)
+        except backups.ProviderError as exc:
             if exc.status == 404:
-                return tn("the resource no longer exists on Gcore (prepare the domain again)")
-            log.warning("engine: Gcore API unavailable for %s, deciding by the edge probes: %s", name, exc)
+                return tn("the resource no longer exists on {cdn} (prepare the domain again)", cdn=cdn)
+            log.warning("engine: %s API unavailable for %s, deciding by the edge probes: %s", cdn, name, exc)
             status = "active"
-        except (RuntimeError, ValueError, AttributeError, httpx.HTTPError) as exc:
-            # Gcore's control API down or answering nonsense says nothing about its edge: the probes decide.
-            log.warning("engine: Gcore API unavailable for %s, deciding by the edge probes: %s", name, exc)
+        except (RuntimeError, ValueError, AttributeError, KeyError, TypeError, httpx.HTTPError) as exc:
+            # The CDN's control API down or answering nonsense says nothing about its edge: the probes decide.
+            log.warning("engine: %s API unavailable for %s, deciding by the edge probes: %s", cdn, name, exc)
             status = "active"
         if status != "active":
-            return tn("the Gcore resource is not active on the whole edge yet (status «{status}»)", status=status)
+            return tn("the {cdn} resource is not active on the whole edge yet (status «{status}»)", cdn=cdn, status=status)
+    if problem := await origin_rejects(state, domain, provider):
+        return problem
     for h in (h for h in domain.hostnames if h.failover):
-        if not h.gcore_target:
-            return tn("{host} has no Gcore target (prepare the domain on Gcore)", host=h.name)
-        ips = await gcore.edge_ipv4s(h.gcore_target)
+        target = h.targets.get(provider)
+        if not target:
+            return tn("{host} has no {cdn} target (prepare the domain on {cdn})", host=h.name, cdn=cdn)
+        ips = await edge.edge_ipv4s(target)
         if not ips:
-            return tn("the Gcore edge {target} does not resolve", target=h.gcore_target)
+            return tn("the {cdn} edge {target} does not resolve", cdn=cdn, target=target)
         blocked = [tn("{ip} on {isp}", ip=ip, isp=ISPS[isp]) for ip in ips for isp in ISPS
                    if state.feed and (s := state.feed.state(ip, isp)) and s.blocked]
         if blocked:
-            return tn("the Gcore edge is blocked too ({blocked})", blocked=", ".join(blocked[:3]))
+            return tn("the {cdn} edge is blocked too ({blocked})", cdn=cdn, blocked=", ".join(blocked[:3]))
         try:
-            ok, detail = await gcore.probe_all_edges(h.gcore_target, h.name)
+            ok, detail = await edge.probe_all_edges(target, h.name, cdn=cdn)
         except (OSError, asyncio.TimeoutError) as exc:
-            ok, detail = False, tn("{host}: no response from the Gcore edge ({error})", host=h.name, error=type(exc).__name__)
+            ok, detail = False, tn("{host}: no response from the {cdn} edge ({error})", host=h.name, cdn=cdn,
+                                   error=type(exc).__name__)
         if not ok:
             return detail
     return None
@@ -374,7 +456,7 @@ READINESS = {
     "cf_token_unreadable": N_("the Cloudflare token cannot be read"),
     "no_zone": N_("no Cloudflare zone"),
     "no_switchable_host": N_("no hostname is marked to switch"),
-    "not_prepared": N_("not prepared on Gcore"),
+    "not_prepared": N_("not prepared on any backup CDN"),
 }
 NOT_READY_AFTER = timedelta(minutes=30)
 
@@ -392,7 +474,7 @@ def readiness(state, cfg) -> list[str]:
     switchable = [h for h in cfg.hostnames if h.failover]
     if not switchable:
         codes.append("no_switchable_host")
-    elif not cfg.gcore_resource_id or any(not h.gcore_target for h in switchable):
+    elif not ready_backups(cfg):
         codes.append("not_prepared")
     return codes
 
@@ -435,7 +517,7 @@ def check_feed_coverage(state, views, now: datetime) -> None:
                          kind="config", now=now)
         elif view.cf_ips and any(h.failover for h in cfg.hostnames):
             alerts.problem(state, key, tn("None of its Cloudflare IPs is in the block feed: with the reactive policy "
-                                          "it would never switch to Gcore. Use the preventive policy or check its "
+                                          "it would never switch to its backup CDN. Use the preventive policy or check its "
                                           "DNS"), domain=view.name, after=NOT_IN_FEED_AFTER, now=now)
 
 
@@ -461,8 +543,8 @@ def decide(view, cfg, st: DomainState, *, dry_run: bool, mass: int, now: datetim
     """Decisión pura (sin efectos) a partir del estado del dominio. Actualiza st.clear_since.
 
     match: partido en cuya ventana estamos (solo cuenta con política preventiva).
-    feed_ok: con el feed caído o desactualizado no se sabe si hay bloqueo: se puede ir a
-    Gcore por el calendario, pero nunca volver.
+    feed_ok: con el feed caído o desactualizado no se sabe si hay bloqueo: se puede ir al
+    respaldo por el calendario, pero nunca volver.
     wait: tiempo sin bloqueos antes de volver (por defecto, el de su prioridad)."""
     wait = wait if wait is not None else timedelta(minutes=DEFAULT_RETURN_AFTER[cfg.priority])
     reasons = []
@@ -491,7 +573,7 @@ def decide(view, cfg, st: DomainState, *, dry_run: bool, mass: int, now: datetim
 
 async def evaluate(state, now: datetime | None = None, on_switched=None) -> None:
     """Un ciclo del motor. on_switched(domain, target, hostnames): tras un cambio real (p. ej.
-    recomprobar el DNS); target es "gcore" o "cloudflare"."""
+    recomprobar el DNS); target es la clave del CDN de respaldo o "cloudflare"."""
 
     now = now or datetime.now(UTC)
     if not auto_enabled(state):
@@ -539,7 +621,7 @@ async def evaluate(state, now: datetime | None = None, on_switched=None) -> None
             log.exception("engine: unexpected error on %s", view.name)
             return False
 
-    # Every domain at once: the Gcore checks before a switch (DNS, HTTPS to each edge IP) take
+    # Every domain at once: the backup checks before a switch (DNS, HTTPS to each edge IP) take
     # seconds, and in a mass block the last domain must not wait for all the others.
     todo = [(view, cfg) for view in views if (cfg := state.inventory.domains.get(view.name)) is not None
             and eligible(cfg) and any(h.failover for h in view.hosts)]
@@ -558,12 +640,13 @@ async def _act(state, view, cfg, st: DomainState, decision: Decision, now: datet
         return
     flap_key = f"flapping:{name}"
     if decision.action == "return" and len(st.switches) >= FLAP_MAX:
-        # Too many switches: it stays on Gcore until the window has room again. Going to Gcore is
+        # Too many switches: it stays on the backup until the window has room again. Going to a backup is
         # never held back by this limit: a third block in 6 h must not find the domain on Cloudflare.
         # The return fits once all but FLAP_MAX - 1 of the recent switches have left the window.
         room_at = sorted(st.switches)[len(st.switches) - FLAP_MAX] + FLAP_WINDOW
         alerts.problem(state, flap_key, tn("Return to Cloudflare postponed: {count} switches in 6 h. It stays on "
-                                           "Gcore until {time}", count=len(st.switches),
+                                           "{cdn} until {time}", count=len(st.switches),
+                                           cdn=backups.label(backup_in_use(state, cfg, name)),
                                            time=_fmt(room_at, now, notify_lang())),
                        domain=name, now=now)
         return
@@ -582,39 +665,58 @@ async def _act(state, view, cfg, st: DomainState, decision: Decision, now: datet
         st.error_code, st.last_error = code, msg
 
     def still_wanted() -> bool:
-        """Tras la comprobación de Gcore (segundos): ¿sigue el dominio y no lo han pausado?"""
+        """Tras la comprobación del respaldo (segundos): ¿sigue el dominio y no lo han pausado?"""
         return name in state.inventory.domains and not state.engine.held_now(name, now)
 
     if decision.action == "switch":
-        if not cfg.gcore_resource_id or not view.gcore_ready:
-            return fail("not_prepared", tn("Automatic switch to Gcore not possible: the domain is not prepared on Gcore. Stays on Cloudflare"))
-        problem = await check_backup(state, name)
-        if problem:
+        candidates = ready_backups(cfg)
+        if not candidates:
+            return fail("not_prepared", tn("Automatic switch not possible: the domain is not prepared on any backup CDN. "
+                                           "Stays on Cloudflare"))
+        # In the domain's order: the first backup that passes its checks takes it.
+        problems, target = [], None
+        for provider in candidates:
+            problem = await check_backup(state, name, provider)
+            if not problem:
+                target = provider
+                break
+            problems.append(f"{backups.label(provider)}: {problem}" if len(candidates) > 1 else problem)
+        if target is None:
             from ..origin_health import down_note
-            return fail("backup_check", tn("Automatic switch to Gcore cancelled: {problem}{note}. Stays on Cloudflare",
-                                           problem=problem, note=down_note(state, name)))
+            return fail("backup_check", tn("Automatic switch cancelled: {problem}{note}. Stays on Cloudflare",
+                                           problem="; ".join(problems), note=down_note(state, name)))
         if not still_wanted():
             return
+        cdn = backups.label(target)
         try:
-            diff, simulated = await switch_to_gcore(state, name)
+            diff, simulated = await switch_to_backup(state, name, target)
         except SwitchFailed as exc:
-            return fail("switch_failed", tn("Automatic switch to Gcore failed: {error}", error=exc), exc.diff)
+            return fail("switch_failed", tn("Automatic switch to {cdn} failed: {error}", cdn=cdn, error=exc), exc.diff)
         st.sim_backup = True if simulated else None
-        transition, summary = backups.transition_between("cloudflare", "gcore"), tn("Automatic switch to Gcore: {reasons}", reasons="; ".join(decision.reasons))
+        if simulated:
+            remember_simulated(state, name, target)
+        reasons = "; ".join(decision.reasons)
+        if problems:  # an earlier backup failed its check: say why this one was used
+            reasons = tn("{reasons} (not {skipped})", reasons=reasons, skipped="; ".join(problems))
+        transition, summary = (backups.transition_between("cloudflare", target),
+                               tn("Automatic switch to {cdn}: {reasons}", cdn=cdn, reasons=reasons))
     else:
+        target = "cloudflare"
+        source = backup_in_use(state, cfg, name)
         try:
             diff, simulated = await return_to_cloudflare(state, name, force_all=state.dry_run and st.sim_backup is True,
                                                          only_switchable=True)
         except SwitchFailed as exc:
             return fail("return_failed", tn("Automatic return to Cloudflare failed: {error}", error=exc), exc.diff)
         st.sim_backup = False if simulated else None
-        transition, summary = backups.transition_between("gcore", "cloudflare"), tn("Automatic return to Cloudflare: {reasons}", reasons="; ".join(decision.reasons))
+        transition, summary = (backups.transition_between(source, "cloudflare"),
+                               tn("Automatic return to Cloudflare: {reasons}", reasons="; ".join(decision.reasons)))
     st.switches.append(now)
     st.last_error = st.error_code = None
     state.events.add(actor="auto", kind="switch", domain=name, transition=transition, summary=summary,
                      dns_diff=diff, signals=signals, simulated=simulated)
     if on_switched and not simulated:
-        on_switched(name, "gcore" if decision.action == "switch" else "cloudflare", [row[0] for row in diff])
+        on_switched(name, target, [row[0] for row in diff])
 
 
 def describe(state, name: str, now: datetime | None = None) -> dict:
@@ -644,27 +746,33 @@ def describe(state, name: str, now: datetime | None = None) -> dict:
             else tr("Paused until {time} after a manual change", time=time)
         return {"tone": "warn", "text": text, "short": text, "resumable": True, "action": "resume"}
     calendar = getattr(state, "calendar", None)
+    cdns = " → ".join(backups.label(p) for p in ready_backups(cfg))
     if cfg.policy == "preventive":
-        text = tr("Active: switches to Gcore if its Cloudflare IPs get blocked, a mass block is underway or a match "
-                  "starts ({minutes} min before)", minutes=int(match_lead(state, cfg.priority).total_seconds() // 60))
+        text = tr("Active: switches to {cdns} if its Cloudflare IPs get blocked, a mass block is underway or a match "
+                  "starts ({minutes} min before)", cdns=cdns, minutes=int(match_lead(state, cfg.priority).total_seconds() // 60))
         nxt = calendar.upcoming(now) if calendar else None
         if nxt:
             text = tr("{text}. Next match: {match}, {when}", text=text, match=nxt.name,
                       when=format_when(nxt.kickoff, now=now))
     else:
-        text = tr("Active: switches to Gcore if its Cloudflare IPs get blocked")
-    on_backup = any((r := state.resolutions.get(h.name)) and backups.is_backup(r.provider) for h in cfg.hostnames if h.failover)
+        text = tr("Active: switches to {cdns} if its Cloudflare IPs get blocked", cdns=cdns)
+    on = next((r.provider for h in cfg.hostnames if h.failover
+               and (r := state.resolutions.get(h.name)) and backups.is_backup(r.provider)), None)
+    on_backup = on is not None
     if state.dry_run and st.sim_backup is not None:
         on_backup = st.sim_backup
+    cdn = backups.label(on or backup_in_use(state, cfg, name))
     match = calendar.active(now, match_lead(state, cfg.priority)) if calendar and cfg.policy == "preventive" else None
     wait = int(return_after(state, cfg.priority).total_seconds() // 60)
     if on_backup and match:
-        text = tr("On Gcore during the {match} match; then waits {minutes} min without blocks", match=match.name, minutes=wait)
+        text = tr("On {cdn} during the {match} match; then waits {minutes} min without blocks", cdn=cdn,
+                  match=match.name, minutes=wait)
     elif on_backup and st.clear_since:
-        text = tr("On Gcore. No blocks since {since}: return to Cloudflare around {eta}", since=_fmt(st.clear_since, now),
-                  eta=_fmt(st.clear_since + return_after(state, cfg.priority), now))
+        text = tr("On {cdn}. No blocks since {since}: return to Cloudflare around {eta}", cdn=cdn,
+                  since=_fmt(st.clear_since, now), eta=_fmt(st.clear_since + return_after(state, cfg.priority), now))
     elif on_backup:
-        text = tr("On Gcore while the block lasts; returns to Cloudflare after {minutes} min without blocks", minutes=wait)
+        text = tr("On {cdn} while the block lasts; returns to Cloudflare after {minutes} min without blocks", cdn=cdn,
+                  minutes=wait)
     if st.last_error:
         # El fallo primero: es lo que hay que leer. No hay pausa que quitar: el botón lo descarta.
         return {"tone": "error", "text": tr("Last automatic switch failed: {error}. It retries while the need to switch "
@@ -682,7 +790,7 @@ def change_indicator(state, name: str, now: datetime | None = None) -> dict | No
 
     - «propagating»: hubo un cambio real hace menos de 30 min y el DNS público de algún hostname
       que conmuta aún no apunta al destino.
-    - «pending»: está en Gcore esperando el plazo sin bloqueos, o (preventiva) hay un partido en
+    - «pending»: está en un respaldo esperando el plazo sin bloqueos, o (preventiva) hay un partido en
       las próximas 6 h. No se muestra si el automático está en pausa o desactivado."""
     now = now or datetime.now(UTC)
     cfg = state.inventory.domains[name]
@@ -714,6 +822,10 @@ def change_indicator(state, name: str, now: datetime | None = None) -> dict | No
         nxt = calendar.upcoming(now)
         if nxt and nxt.kickoff - lead - now < UPCOMING_WINDOW:
             when = max(now, nxt.kickoff - lead)
-            return {"kind": "pending", "target": "gcore", "when": when,
-                    "text": tr("Switch to Gcore at {time} ({match})", time=_fmt(when, now), match=nxt.name)}
+            first = next(iter(ready_backups(cfg)), None)
+            if first is None:
+                return None
+            return {"kind": "pending", "target": first, "when": when,
+                    "text": tr("Switch to {cdn} at {time} ({match})", cdn=backups.label(first), time=_fmt(when, now),
+                               match=nxt.name)}
     return None

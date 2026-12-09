@@ -66,7 +66,7 @@ def test_a_second_backup_is_recognised(second_backup):
     domain = Domain(hostnames=[Hostname(name="example.com", server="vps")])
     view = build_domain("example.com", domain, {"example.com": Resolution("example.com", ("203.0.113.9",), target + ".",
                                                                           "othercdn")}, None)
-    assert view.status == "othercdn" and view.status_tone == "backup" and view.status_label == "OtherCDN"
+    assert view.status == "othercdn" and view.status_tone == "backup" and view.status_label == "OtherCDN activo"
 
 
 def test_gcore_history_texts_still_classify():

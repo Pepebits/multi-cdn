@@ -37,7 +37,7 @@ def test_cloudflare_sync_counts_only_when_a_domain_needs_it(client):
     state.dns_checked_at = NOW
     assert heartbeat.health(state, NOW)[0]
     cf = state.creds.add("cloudflare", "CF", "cf-token-123456")
-    state.store.set_credentials("example.com", cf, None)
+    state.store.set_credentials("example.com", cf)
     state.reload()
     ok, messages = heartbeat.health(state, NOW)
     assert not ok and "lectura de Cloudflare" in messages[0]
@@ -58,7 +58,7 @@ def test_an_engine_that_never_completed_a_cycle_counts_from_the_start(client):
     from app.engine import failover
     state = client.app.state.mc
     cf = state.creds.add("cloudflare", "CF", "cf-token-123456")
-    state.store.set_credentials("example.com", cf, None)
+    state.store.set_credentials("example.com", cf)
     state.reload()
     state.events.set_setting("auto_switch", 1)
     assert any(failover.eligible(d) for d in state.inventory.domains.values())
@@ -77,7 +77,7 @@ def test_engine_switched_off_is_not_a_stopped_engine(client):
     asyncio.run(failover.evaluate(state, now=NOW))
     assert state.engine_ok_at == NOW
     cf = state.creds.add("cloudflare", "CF", "cf-token-123456")
-    state.store.set_credentials("example.com", cf, None)
+    state.store.set_credentials("example.com", cf)
     state.reload()
     state.events.set_setting("auto_switch", 1)  # just turned on: not stopped for an hour
     assert "engine" not in heartbeat.liveness(state, NOW + timedelta(minutes=1))

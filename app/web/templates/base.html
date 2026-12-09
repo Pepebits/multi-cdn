@@ -5,7 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <meta name="description" content="{{ _('Private panel of the Multi-CDN controller (Cloudflare + Gcore).') }}">
+  <meta name="description" content="{{ _('Private panel of the Multi-CDN controller (Cloudflare + backup CDNs).') }}">
   <meta name="theme-color" content="#1c1b1b">
   <meta name="color-scheme" content="light dark">
   <script src="{{ asset('js/theme-init.js') }}"></script>
@@ -27,7 +27,7 @@
     <div>
       <a class="brand" href="/">
         <img src="{{ asset('brand/multicdn-icon.svg') }}" alt="" width="36" height="36">
-        <span><strong>Multi-CDN</strong><span>Cloudflare + Gcore</span></span>
+        <span><strong>Multi-CDN</strong><span>Cloudflare + {{ BACKUPS.values()|map(attribute='label')|join(' + ') }}</span></span>
       </a>
       <ul class="nav">
         <li><a href="/" {% if active == 'resumen' %}aria-current="page"{% endif %}>{{ m.icon('grid') }}{{ _('Overview') }}</a></li>
