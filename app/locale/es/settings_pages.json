@@ -90,7 +90,6 @@
   "{n} failure": "{n} fallo",
   "{n} failures": "{n} fallos",
   "Only the panel's own tasks count as a failure (DNS check, reading Cloudflare, the switching engine); the notes are sent along as information. Without a heartbeat URL nothing is sent.": "Solo cuentan como fallo las tareas del propio panel (comprobación DNS, lectura de Cloudflare, motor de cambios); las notas se envían como información. Sin URL de latido no se envía nada.",
-  "Alerts before the free Gcore traffic of the month runs out.": "Avisa antes de que se acabe el tráfico gratuito de Gcore del mes.",
   "{n} server": "{n} servidor",
   "{n} servers": "{n} servidores",
   "The origin IP is stored encrypted, never shown again and left out of the YAML export: leave its field empty to keep it.": "La IP de origen se guarda cifrada, no se vuelve a mostrar y no sale en la exportación YAML: deja su campo vacío para conservarla.",

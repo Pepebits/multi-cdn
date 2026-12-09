@@ -50,7 +50,8 @@
           {% else %}
           <p class="flush"><strong>{{ _("Traffic in {month}:", month=u.month[5:] ~ '/' ~ u.month[:4]) }}</strong> {{ _("{used} of {quota} GB ({percent} %)", used=u.total|bytes, quota=u.quota_gb, percent=('%.1f'|format(u.percent)|replace('.', ',') if ui_lang() == 'es' else '%.1f'|format(u.percent))) }}</p>
           <div class="meter" role="img" aria-label="{{ _('{percent} % of the monthly quota', percent='%.1f'|format(u.percent)) }}"><span style="width:{{ [u.percent, 100]|min }}%"></span></div>
-          <p class="help flush">{{ _("Served to users {sent} · fetched from the origin {upstream}", sent=u.sent|bytes, upstream=u.upstream|bytes) }}{% if u.max_resources %} · {{ _("CDN resources {used} of {max}", used=u.resources, max=u.max_resources) }}{% endif %} · {{ _m("read at {time}", time=u.checked_at|hhmm) }}</p>
+          <p class="help flush">{% if u.upstream is not none %}{{ _("Served to users {sent} · fetched from the origin {upstream}", sent=u.sent|bytes, upstream=u.upstream|bytes) }} · {% endif %}{% if u.requests is not none %}{{ _("Requests {used} of {quota}", used=u.requests|count, quota=u.allowance.requests|count) }} · {% endif %}{% if u.tls_domains is not none %}{{ _("TLS domains {used} of {included}", used=u.tls_domains, included=u.allowance.tls_domains) }} · {% endif %}{% if u.max_resources %}{{ _("CDN resources {used} of {max}", used=u.resources, max=u.max_resources) }} · {% endif %}{{ _m("read at {time}", time=u.checked_at|hhmm) }}</p>
+          {% if u.extra_cost_text %}<p class="help flush"><strong>{{ _("Estimated charge beyond the plan this month: {cost}", cost=u.extra_cost_text) }}</strong></p>{% endif %}
           {% endif %}
         </div>
         {% endif %}

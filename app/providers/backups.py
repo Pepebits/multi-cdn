@@ -54,6 +54,12 @@ PRIMARY = "cloudflare"
 #   async delete_resource(token, resource_id) -> None
 #   async delete_certificate(token, ssl_id) -> None     a certificate replaced by a newer one
 #
+# and optionally:
+#
+#   async find_resource(token, domain) -> str | None
+#       the resource of a preparation that failed after creating it (so its id was never
+#       saved), for the domain's deletion to remove it too
+#
 # and raises ProviderError for an HTTP error of its API.
 
 

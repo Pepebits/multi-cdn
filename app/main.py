@@ -28,7 +28,7 @@ from .config import load_dotenv, load_inventory
 from .credentials import CredentialStore
 from .db import EventStore
 from .backup_setup import renew_and_check
-from .gcore_usage import refresh_usage
+from .usage import refresh_usage
 from .i18n import tr
 from .inventory_store import InventoryStore
 from .notifier import Notifier

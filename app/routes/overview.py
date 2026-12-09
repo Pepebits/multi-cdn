@@ -55,7 +55,9 @@ async def resumen(request: Request):
         origin_configured=bool(s.inventory.origin_ips),
         origin_health=list(s.origin_health.values()),
         backup_configured=any(d.backup_ready for d in domains),
-        usage=list(s.gcore_usage.values()),
+        # the account closest to (or furthest past) its plan first
+        usage=sorted(s.usage.values(), key=lambda u: (u.error is not None, -max(u.percent, u.requests_percent or 0,
+                                                                                100 * bool(u.tls_over)))),
         match_now=s.calendar.active(datetime.now(UTC), failover.match_lead(s, "critical")) if s.calendar else None,
         match_next=s.calendar.upcoming(datetime.now(UTC)) if s.calendar else None,
         calendar_error=s.calendar_error,

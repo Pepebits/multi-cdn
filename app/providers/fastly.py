@@ -19,6 +19,7 @@ API reference: https://www.fastly.com/documentation/reference/api/
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -365,6 +366,51 @@ async def provision(token: str, req: Provision) -> Provisioned:
     req.log(tr("WebSockets are not enabled on Fastly (a separate product): connections that need them fail while "
                "the domain is served by Fastly"), "warn")
     return Provisioned(resource_id=service_id, ssl_id=cert_id, target=target)
+
+
+async def find_resource(token: str, domain: str) -> str | None:
+    """The domain's service, also when a preparation failed before its id was saved."""
+    async with _client(token) as c:
+        service = await _find_service(c, SERVICE_PREFIX + domain)
+    return service["id"] if service else None
+
+
+# ---------------------------------------------------------------- usage (app/usage.py)
+
+async def tls_hostnames(token: str) -> set[str]:
+    """Hostnames with TLS on the account: Fastly charges per TLS domain beyond the included ones."""
+    hosts: set[str] = set()
+    page = 1
+    async with _client(token) as c:
+        while True:
+            body = _check(await c.get("/tls/activations", params={"page[number]": page, "page[size]": 100},
+                                      headers={"Accept": JSONAPI}), N_("the TLS activation list")) or {}
+            hosts |= {h for a in body.get("data") or [] if (h := _rel(a, "tls_domain"))}
+            if page >= ((body.get("meta") or {}).get("total_pages") or 1):
+                return hosts
+            page += 1
+
+
+async def usage(token: str, start: datetime, end: datetime) -> dict:
+    """The account's bandwidth and requests in the period (all regions and services: what Fastly
+    bills) and its TLS domains."""
+    params = {"from": int(start.timestamp()), "to": int(end.timestamp())}
+    async with _client(token) as c:
+        body = _check(await c.get("/stats/usage", params=params), N_("the usage query")) or {}
+    regions = [r for r in (body.get("data") or {}).values() if isinstance(r, dict)]
+    total = sum(int(r.get("bandwidth") or 0) for r in regions)
+    return {"total": total, "sent": total, "requests": sum(int(r.get("requests") or 0) for r in regions),
+            "tls_domains": len(await tls_hostnames(token))}
+
+
+async def traffic_series(token: str, start: datetime, end: datetime) -> dict[str, list[tuple[datetime, int]]]:
+    """Bytes delivered per day and service."""
+    params = {"from": int(start.timestamp()), "to": int(end.timestamp()), "by": "day"}
+    async with _client(token) as c:
+        body = _check(await c.get("/stats", params=params), N_("the traffic series")) or {}
+    data = body.get("data") or {}
+    return {sid: [(datetime.fromtimestamp(int(d["start_time"]), UTC), int(d.get("bandwidth") or 0)) for d in days]
+            for sid, days in data.items() if isinstance(days, list)}
 
 
 async def resource_status(token: str, resource_id: str) -> str:

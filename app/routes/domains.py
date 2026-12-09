@@ -412,12 +412,17 @@ async def _delete_domain(request, s, name, domain, back, dns_action, delete_back
             diff.append([h.name, failover.dns_before(provider), change.describe()])
         deleted = []
         for b in domain.backups if delete_backups else ():
-            if not b.resource_id:
-                continue
+            adapter = backups.adapter(b.provider)
             token = s.creds.secret(b.credential)
+            resource_id = b.resource_id
+            if not resource_id and token and hasattr(adapter, "find_resource"):
+                # A preparation that failed half-way created it without saving its id.
+                resource_id = await adapter.find_resource(token, name)
+            if not resource_id:
+                continue
             if not token:
                 raise ValueError(tn("There is no {cdn} credential to delete the resource", cdn=backups.label(b.provider)))
-            await backups.adapter(b.provider).delete_resource(token, b.resource_id)
+            await adapter.delete_resource(token, resource_id)
             # Recorded at once: if the next one fails, a retry does not try this one again.
             s.store.set_backup(name, b.provider, resource_id=None, ssl_id=None, cert_not_after=None)
             deleted.append(backups.label(b.provider))

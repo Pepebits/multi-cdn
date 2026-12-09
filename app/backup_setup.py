@@ -158,6 +158,8 @@ async def _prepare(state, name: str, job: Job, renewal: bool = False) -> None:
     if not ok:
         raise RuntimeError(detail)
     job.log(tr("{cdn}: {detail}", cdn=cdn, detail=detail))
+    if not renewal:
+        await _warn_tls_domains(state, provider, token, names, job)
 
     cert = await certs.issue(name, names, cf_token, job.log)
     if renewal and current and current.cert_not_after and cert.not_after <= datetime.fromisoformat(current.cert_not_after):
@@ -208,6 +210,30 @@ async def _prepare(state, name: str, job: Job, renewal: bool = False) -> None:
     state.events.add(actor="auto", kind="config", domain=name, summary=summary, code=code,
                      signals=[tn("target {target}", target=done.target), tn("origin multicdn-{server}", server=server_id)])
     job.log(tr("Done. Public DNS was not touched: the domain is still served through Cloudflare."), "ok")
+
+
+async def _warn_tls_domains(state, provider: str, token: str, names: list[str], job: Job) -> None:
+    """A CDN that charges per TLS domain (Fastly): say so before adding more than the plan includes.
+    Only a warning: the user decides whether a backup is worth it."""
+    from . import usage
+
+    adapter = backups.adapter(provider)
+    plan = usage.allowance(state.events, provider) if provider in usage.PUBLISHED else None
+    if plan is None or plan.tls_domains is None or not hasattr(adapter, "tls_hostnames"):
+        return
+    try:
+        current = await adapter.tls_hostnames(token)
+    except Exception as exc:  # noqa: BLE001 (only a warning: the preparation goes on)
+        log.warning("%s: TLS domains not counted: %s", provider, exc)
+        return
+    after = current | set(names)
+    if len(after) > plan.tls_domains and len(after) > len(current):
+        text = tr("{cdn} will have {n} TLS domains and the plan includes {included}", cdn=backups.label(provider),
+                  n=len(after), included=plan.tls_domains)
+        if plan.prices and plan.prices.per_tls_domain:
+            text += " · " + tr("each extra one costs about {price} a month, with or without traffic",
+                               price=usage.money(plan.prices.per_tls_domain, plan.prices.currency))
+        job.log(text, "warn")
 
 
 def due_for_renewal(backup, now: datetime | None = None) -> bool:

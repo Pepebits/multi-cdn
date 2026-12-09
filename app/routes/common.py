@@ -17,7 +17,8 @@ from markupsafe import Markup
 
 from .. import envfile, error_reporting, event_codes, i18n, proxy
 from ..engine import failover
-from ..gcore_usage import human as human_bytes
+from ..usage import human as human_bytes
+from ..usage import human_count, money
 from ..i18n import N_, tn, tr
 from ..providers import backups as backup_cdns
 from ..signals import hayahora
@@ -82,6 +83,8 @@ templates.env.filters["hhmm"] = lambda value: i18n.when_markup(value, compact=Tr
 templates.env.filters["when_text"] = i18n.format_when
 templates.env.filters["day"] = lambda value: i18n.when_markup(value, time=False)
 templates.env.filters["bytes"] = human_bytes
+templates.env.filters["count"] = human_count
+templates.env.globals["money"] = money
 templates.env.globals["ENV_REASONS"] = envfile.REASONS
 templates.env.globals["BACKUPS"] = backup_cdns.BACKUPS          # backup CDN key -> BackupCDN (label)
 templates.env.globals["cdn_label"] = backup_cdns.label

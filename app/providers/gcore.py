@@ -168,6 +168,15 @@ async def account_limits(token: str) -> dict:
     return {"resources": len(resources), "max_resources": me.get("max_objects_count")}
 
 
+async def usage(token: str, start: datetime, end: datetime) -> dict:
+    """This month's usage for app/usage.py: traffic (served + fetched from the origin, what Gcore
+    counts) and CDN resources against the account's maximum."""
+    t = await traffic(token, start, end)
+    limits = await account_limits(token)
+    return {"total": t["total_bytes"], "sent": t["sent_bytes"], "upstream": t["upstream_bytes"],
+            "by_resource": t["by_resource"], "resources": limits["resources"], "max_resources": limits["max_resources"]}
+
+
 async def delete_resource(token: str, resource_id: str) -> None:
     """Gcore exige desactivar el recurso (PUT con active=false y su originGroup) antes de borrarlo."""
     async with _client(token) as c:

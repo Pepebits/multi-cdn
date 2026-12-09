@@ -191,7 +191,10 @@ class FakeFastly:
                 "tls_configuration": {"data": {"type": "tls_configuration", "id": "CFG"}},
                 "tls_domain": {"data": {"type": "tls_domain", "id": host}}}}
         if path == "/tls/activations" and method == "GET":
-            host = request.url.params["filter[tls_domain.id]"]
+            host = request.url.params.get("filter[tls_domain.id]")
+            if host is None:  # the whole account
+                return httpx.Response(200, json={"data": [activation(h) for h in self.activations],
+                                                 "meta": {"total_pages": 1}})
             return httpx.Response(200, json={"data": [activation(host)] if host in self.activations else []})
         if path == "/tls/activations" and method == "POST":
             rel = body["data"]["relationships"]
@@ -469,6 +472,8 @@ def test_preparation_on_fastly_uses_the_shared_flow(both, monkeypatch, api):
         backup_setup.origin_secret(both.secrets, "fastly"))
     assert backup_setup.origin_secret(both.secrets, "fastly") != backup_setup.origin_secret(both.secrets, "gcore")
     assert any("HTTP 200 via Fastly" in text for _level, text in job.lines)
+    assert not any("dominios TLS" in text for _level, text in job.lines)  # 2 of the 5 included
+    assert asyncio.run(fastly.tls_hostnames("tok")) == {"example.com", "www.example.com"}
 
 
 # ---------------------------------------------------------------- review fixes
@@ -546,6 +551,33 @@ def test_a_failed_deletion_can_be_retried(both, client, monkeypatch):
     client.post("/dominios/example.com/eliminar", data=form)
     assert deleted == [("gcore", "33"), ("fastly", "SVC1")]  # Gcore is not asked again
     assert "example.com" not in both.store.load().domains
+
+
+def test_deleting_the_domain_finds_a_service_whose_preparation_failed(both, client, monkeypatch):
+    fa = both.creds.add("fastly", "FA", "fa-token-123456")
+    both.store.set_credentials("example.com", both.inventory.domains["example.com"].cloudflare_credential,
+                               {"gcore": None, "fastly": fa})
+    both.store.set_backup("example.com", "fastly", resource_id=None, ssl_id=None, cert_not_after=None)
+    both.store.set_backup("example.com", "gcore", resource_id=None, ssl_id=None, cert_not_after=None)
+    both.reload()
+    deleted = []
+
+    async def find(token, domain):
+        return "SVC9" if domain == "example.com" else None
+
+    async def delete(token, rid):
+        deleted.append(rid)
+    monkeypatch.setattr(fastly, "find_resource", find)
+    monkeypatch.setattr(fastly, "delete_resource", delete)
+    client.post("/dominios/example.com/eliminar",
+                data={"confirm": "example.com", "dns_action": "cloudflare", "delete_backups": "1"})
+    assert deleted == ["SVC9"] and "example.com" not in both.store.load().domains
+
+
+def test_find_resource_looks_the_service_up_by_name(api):
+    assert asyncio.run(fastly.find_resource("tok", "example.com")) is None
+    asyncio.run(fastly.provision("tok", _req()))
+    assert asyncio.run(fastly.find_resource("tok", "example.com")) == "SVC1"
 
 
 def test_gcore_resource_already_gone_counts_as_deleted(monkeypatch):

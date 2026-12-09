@@ -28,7 +28,7 @@ from .views import DomainView, build_all
 
 if TYPE_CHECKING:  # solo para los tipos: importarlos de verdad crearía ciclos
     from .backup_setup import Job
-    from .gcore_usage import Usage
+    from .usage import Usage
     from .heartbeat import Beat
     from .origin_health import OriginHealth
     from .signals.dnscheck import Resolution
@@ -62,7 +62,7 @@ class State:
     calendar: match_calendar.Calendar | None = None
     calendar_error: str | None = None
     calendar_reads: dict[str, match_calendar.SourceCache] = field(default_factory=dict)  # source -> last read (settings)
-    gcore_usage: dict[int, Usage] = field(default_factory=dict)  # id de credencial -> consumo
+    usage: dict[int, Usage] = field(default_factory=dict)  # id de credencial -> consumo
     stats_cache: dict[str, tuple[datetime, Any]] = field(default_factory=dict)  # clave -> (momento, valor)
     last_beat: Beat | None = None  # último aviso externo enviado
     origin_health: dict[str, OriginHealth] = field(default_factory=dict)  # servidor -> salud del origen

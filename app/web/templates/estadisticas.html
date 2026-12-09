@@ -37,7 +37,7 @@
       <p class="stat__note">{{ _("{total} live switches: {auto} automatic, {manual} manual", total=kpi.switches.auto + kpi.switches.manual, auto=kpi.switches.auto, manual=kpi.switches.manual) }}</p>
     </div>
     <div class="card stat">
-      <p class="stat__label">{{ _("Gcore traffic") }}</p>
+      <p class="stat__label">{{ _("Backup CDN traffic") }}</p>
       <p class="stat__value">{{ kpi.traffic }}</p>
       <p class="stat__note">{{ _("Served + pulled from origin, in the period") }}</p>
     </div>
@@ -112,7 +112,7 @@
 
 <section class="card viz" aria-labelledby="g-trafico">
   <div class="card__head">
-    <h2 id="g-trafico">{{ m.icon('cloud') }} {{ _("Gcore traffic per day") }}</h2>
+    <h2 id="g-trafico">{{ m.icon('cloud') }} {{ _("Backup CDN traffic per day") }}</h2>
     {% if tseries|length > 1 %}
     <span class="viz__legend">{% for t in tseries %}<span class="viz__key"><span class="key key--s{{ t.slot }}" aria-hidden="true"></span>{{ t.name }}</span>{% endfor %}</span>
     {% endif %}
@@ -130,12 +130,12 @@
         {% endfor %}
       </svg>
     </div>
-    {% call data_table(_('Gcore traffic per day')) %}
+    {% call data_table(_("Backup CDN traffic per day")) %}
       <table class="data"><thead><tr><th scope="col">{{ _("Day") }}</th>{% for t in tseries %}<th scope="col" class="num">{{ t.name }}</th>{% endfor %}</tr></thead>
       <tbody>{% for d in day_list %}{% set i = loop.index0 %}<tr><td>{{ d|day }}</td>{% for t in tseries %}<td class="num">{{ t['values'][i]|bytes }}</td>{% endfor %}</tr>{% endfor %}</tbody></table>
     {% endcall %}
     {% else %}
-    <p class="empty">{{ m.icon('info') }} {% if traffic_error %}{{ _("No Gcore traffic in this period.") }}{% else %}{{ _("No Gcore traffic in this period or no Gcore account.") }}{% endif %}</p>
+    <p class="empty">{{ m.icon('info') }} {% if traffic_error %}{{ _("No backup CDN traffic in this period.") }}{% else %}{{ _("No backup CDN traffic in this period or no backup CDN account.") }}{% endif %}</p>
     {% endif %}
   </div>
 </section>

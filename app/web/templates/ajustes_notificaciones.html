@@ -118,19 +118,42 @@
 </section>
 
 <section class="card" aria-labelledby="cuota">
-  <div class="card__head"><h2 id="cuota">{{ m.icon('chart') }} {{ _("Gcore quota") }}</h2></div>
+  <div class="card__head"><h2 id="cuota">{{ m.icon('chart') }} {{ _("Backup CDN plans") }}</h2></div>
   {{ m.card_flash(flash, 'cuota') }}
-  <form method="post" action="/ajustes/notificaciones/cuota">{{ csrf_field() }}
-    <div class="card__body stack-gap">
-      <p class="card__intro">{{ _("Alerts before the free Gcore traffic of the month runs out.") }}</p>
+  <div class="card__body stack-gap">
+    <p class="card__intro">{{ _("Neither CDN stops serving when the plan's allowance runs out: both charge the card on file for the rest. The panel compares each account's usage with its plan every hour and alerts at 70 %, 90 % and 100 %.") }}</p>
+    {% for key, pl in plans.items() %}{% set pub = pl.published %}{% set p = pub.prices %}
+    <form method="post" action="/ajustes/notificaciones/cuota" class="stack-gap">{{ csrf_field() }}
+      <input type="hidden" name="cdn" value="{{ key }}">
+      <fieldset class="choice">
+        <legend>{{ cdn_label(key) }}</legend>
+        <label class="choice__opt"><input type="radio" name="plan" value="0" {% if not pl.allowance.custom %}checked{% endif %}>
+          <span><strong>{{ _(pub.name) }}</strong> {{ _("(published)") }}<br><span class="help">
+            {{ _("Included each month: {traffic} GB, {requests} requests", traffic=pub.traffic_gb, requests=pub.requests|count) }}{% if pub.tls_domains is not none %}, {{ _("{n} TLS domains", n=pub.tls_domains) }}{% endif %}.
+            {{ _("Beyond it, about {gb} per GB and {requests} per million requests", gb=money(p.per_gb, p.currency), requests=money(p.per_million_requests, p.currency)) }}{% if p.per_tls_domain %}; {{ _("{price} a month per extra TLS domain, with or without traffic", price=money(p.per_tls_domain, p.currency)) }}{% endif %}.
+            <a href="{{ pub.source }}" target="_blank" rel="noopener noreferrer">{{ _("Prices") }}</a></span></span></label>
+        <label class="choice__opt"><input type="radio" name="plan" value="1" {% if pl.allowance.custom %}checked{% endif %}>
+          <span><strong>{{ _("Custom plan") }}</strong><br><span class="help">{{ _("A contract or package: the allowance below, with no cost estimate.") }}</span></span></label>
+      </fieldset>
       <div class="form-inline card__fields">
         <div>
-          <label for="gcore_quota_gb">{{ _("Free traffic per month (GB)") }}</label>
-          <input id="gcore_quota_gb" type="number" name="gcore_quota_gb" value="{{ quota_gb }}" min="1" max="1000000" required aria-describedby="cuota-help">
+          <label for="{{ key }}-quota">{{ _("Traffic per month (GB)") }}</label>
+          <input id="{{ key }}-quota" type="number" name="quota_gb" value="{{ pl.quota_gb }}" min="1" max="1000000" required>
         </div>
+        <div>
+          <label for="{{ key }}-requests">{{ _("Requests per month (millions)") }}</label>
+          <input id="{{ key }}-requests" type="number" name="requests_m" value="{{ pl.requests_m }}" min="1" max="10000000" required>
+        </div>
+        {% if pub.tls_domains is not none %}
+        <div>
+          <label for="{{ key }}-tls">{{ _("TLS domains") }}</label>
+          <input id="{{ key }}-tls" type="number" name="tls_domains" value="{{ pl.tls_domains }}" min="0" max="100000" required>
+        </div>
+        {% endif %}
       </div>
-    </div>
-    <div class="card__foot actions-end">{{ m.more("cuota-help", _("It is compared with the total monthly traffic of each account (served to users + fetched from the origin), read every hour. It alerts when passing 70 %, 90 % and 100 %, and when 2 free CDN resources are left.")) }}<button class="btn btn--primary" type="submit">{{ _("Save quota") }}</button></div>
-  </form>
+      <div class="actions-end"><button class="btn btn--primary" type="submit">{{ _("Save {cdn} plan", cdn=cdn_label(key)) }}</button></div>
+    </form>
+    {% endfor %}
+  </div>
 </section>
 {% endblock %}
