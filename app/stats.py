@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 
+from .providers import backups
+
 PERIODS = {7: timedelta(hours=1), 30: timedelta(hours=2), 60: timedelta(hours=4)}  # días -> paso de la serie
 MASS_MIN_ISPS = 3
 
@@ -118,7 +120,7 @@ def block_intervals(feed, ips: list[str], start: datetime, end: datetime) -> lis
 
 # ---------------------------------------------------------------- por dónde se sirvió (historial)
 
-SEGMENT_KINDS = ("cloudflare", "gcore")  # el resto (origen, otro destino, sin resolver) cuenta como «unknown»
+SEGMENT_KINDS = ("cloudflare", *backups.BACKUPS)  # el resto (origen, otro destino, sin resolver) cuenta como «unknown»
 
 
 @lru_cache(maxsize=1)
@@ -137,7 +139,7 @@ def _known_labels() -> dict[str, str | None]:
 
 
 def _kind(dns_text: str) -> str | None:
-    """Tipo de destino de un texto del diff DNS: cloudflare | gcore | origin | other | unresolved | None."""
+    """Tipo de destino de un texto del diff DNS: cloudflare | clave de un respaldo | origin | other | unresolved | None."""
     text = " ".join(dns_text.split()).casefold()
     labels = _known_labels()
     if text in labels:
@@ -147,8 +149,13 @@ def _kind(dns_text: str) -> str | None:
         return "origin"
     if text.startswith("cloudflare proxied"):
         return "cloudflare"
-    if "gcore" in text or "gcdn" in text:
-        return "gcore"
+    # «CNAME → cl-xxxx.gcorecdn.com · TTL 60», or the old «CNAME → Gcore» label
+    target = text.removeprefix("cname → ").split(" · ")[0].strip()
+    if backup := backups.by_target(target):
+        return backup
+    for b in backups.BACKUPS.values():  # the old «CNAME → Gcore» label
+        if b.label.casefold() in text:
+            return b.key
     return None
 
 
@@ -245,13 +252,13 @@ def domain_timeline(events, failover_hosts: list[str], current: dict[str, str], 
 
     periods: list[Period] = []
     for seg in segments:
-        if seg.kind != "gcore":
+        if not backups.is_backup(seg.kind):
             continue
         began = [e for e in changes if e.ts <= seg.start]
         start_before = seg.start <= start and not any(e.ts == start for e in changes)
         still = seg.end >= upto and upto == now
         ended = None if still else next((e for e in changes if e.ts >= seg.end), None)
-        periods.append(Period("gcore", seg.start, None if still else seg.end, start_before,
+        periods.append(Period(seg.kind, seg.start, None if still else seg.end, start_before,
                               actor=who(began[-1]) if began else None, ended_by=who(ended) if ended else None))
     for iv in (block_intervals(feed, list(ips), start, end) if feed is not None and ips else []):
         periods.append(Period("blocked", max(iv.start, start), iv.end, iv.start < start, detail=str(iv.max_isps)))
@@ -298,9 +305,9 @@ def domain_period(state, name: str, start: datetime, end: datetime, now: datetim
     on_gcore, exposed = [], []
     for iv in ivs:
         iv_end = iv.end or now
-        covered = sum((overlap(iv.start, iv_end, g.start, g.end) for g in segs if g.kind == "gcore"), timedelta(0))
+        covered = sum((overlap(iv.start, iv_end, g.start, g.end) for g in segs if backups.is_backup(g.kind)), timedelta(0))
         on_gcore.append(covered)
         exposed.append(max(iv.duration(now) - covered, timedelta(0)))
-    gcore_time = sum((g.end - g.start for g in segs if g.kind == "gcore"), timedelta(0))
+    gcore_time = sum((g.end - g.start for g in segs if backups.is_backup(g.kind)), timedelta(0))
     return DomainPeriod(name, segs, ivs, exposed, on_gcore, gcore_time, auto, manual)
 

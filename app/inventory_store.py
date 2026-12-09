@@ -7,11 +7,10 @@ el nombre "origin_ipv4:<servidor>".
 from __future__ import annotations
 
 import ipaddress
-import json
 import re
 import yaml
 
-from .config import Domain, Hostname, Inventory, Server, normalize_private_address
+from .config import Domain, DomainBackup, Hostname, Inventory, Server, normalize_private_address
 from .i18n import tr, trn
 from .secrets_store import SecretStore
 
@@ -26,17 +25,37 @@ CREATE TABLE IF NOT EXISTS domains (
     policy TEXT NOT NULL,
     priority TEXT NOT NULL,
     cloudflare_credential INTEGER,
-    gcore_credential INTEGER
+    gcore_credential INTEGER              -- legacy: mirrors domain_backups (gcore) so 0.4.x can still run on it
 );
 CREATE TABLE IF NOT EXISTS hostnames (
     name TEXT PRIMARY KEY,
     domain TEXT NOT NULL REFERENCES domains(name) ON DELETE CASCADE,
     server TEXT NOT NULL,
-    backups TEXT NOT NULL,
-    gcore_target TEXT,
+    backups TEXT NOT NULL,                -- unused since hostname_backups
+    gcore_target TEXT,                    -- legacy: mirrors hostname_backups (gcore)
     cloudflare_record_id TEXT
 );
 """
+
+# One row per backup CDN of a domain (position = the order they are tried) and per hostname.
+# Created and filled in one transaction (see _migrate_backups): run statement by statement.
+BACKUP_SCHEMA = ("""
+CREATE TABLE domain_backups (
+    domain TEXT NOT NULL REFERENCES domains(name) ON DELETE CASCADE ON UPDATE CASCADE,
+    provider TEXT NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0,
+    credential INTEGER,
+    resource_id TEXT,
+    ssl_id TEXT,
+    cert_not_after TEXT,
+    PRIMARY KEY (domain, provider)
+)""", """
+CREATE TABLE hostname_backups (
+    hostname TEXT NOT NULL REFERENCES hostnames(name) ON DELETE CASCADE ON UPDATE CASCADE,
+    provider TEXT NOT NULL,
+    target TEXT NOT NULL,
+    PRIMARY KEY (hostname, provider)
+)""")
 
 _LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 
@@ -71,7 +90,32 @@ class InventoryStore:
             if col not in {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}:
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
         self.conn.commit()
+        self._migrate_backups()
         self.secrets = secrets
+
+    def _migrate_backups(self) -> None:
+        """Before several backups, Gcore's credential, resource and certificate were on the domain
+        row and its target on the hostname row. The new tables are created and filled in one
+        transaction: a process stopped half-way leaves neither, and the next start does it again.
+        BEGIN IMMEDIATE also keeps a second process (the CLI) from copying at the same time."""
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            if self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='domain_backups'").fetchone():
+                self.conn.rollback()
+                return
+            for statement in BACKUP_SCHEMA:
+                self.conn.execute(statement)
+            self.conn.execute(
+                "INSERT INTO domain_backups (domain, provider, position, credential, resource_id, ssl_id, cert_not_after)"
+                " SELECT name, 'gcore', 0, gcore_credential, CAST(gcore_resource_id AS TEXT), CAST(gcore_ssl_id AS TEXT),"
+                " cert_not_after FROM domains WHERE gcore_credential IS NOT NULL OR gcore_resource_id IS NOT NULL")
+            self.conn.execute(
+                "INSERT INTO hostname_backups (hostname, provider, target) SELECT name, 'gcore', gcore_target"
+                " FROM hostnames WHERE gcore_target IS NOT NULL AND gcore_target != ''")
+        except BaseException:
+            self.conn.rollback()
+            raise
+        self.conn.commit()
 
     # ---------- lectura ----------
     def is_empty(self) -> bool:
@@ -82,21 +126,28 @@ class InventoryStore:
         servers = {}
         for sid, private in self.conn.execute("SELECT id, private_address FROM servers ORDER BY id"):
             servers[sid] = Server.model_validate({"origin_ipv4": self.secrets.get(origin_key(sid)), "private_address": private})
+        targets: dict[str, dict[str, str]] = {}
+        for host, provider, target in self.conn.execute("SELECT hostname, provider, target FROM hostname_backups"):
+            targets.setdefault(host, {})[provider] = target
+        domain_backups: dict[str, list[DomainBackup]] = {}
+        for domain, provider, cred, res, ssl, cert_na in self.conn.execute(
+                "SELECT domain, provider, credential, resource_id, ssl_id, cert_not_after FROM domain_backups"
+                " ORDER BY domain, position, provider"):
+            domain_backups.setdefault(domain, []).append(DomainBackup(
+                provider=provider, credential=cred, resource_id=res, ssl_id=ssl, cert_not_after=cert_na))
         domains = {}
-        for name, zone_id, policy, priority, cf_cred, gc_cred, gres, gssl, cert_na in self.conn.execute(
-                "SELECT name, zone_id, policy, priority, cloudflare_credential, gcore_credential,"
-                " gcore_resource_id, gcore_ssl_id, cert_not_after FROM domains"):
+        for name, zone_id, policy, priority, cf_cred in self.conn.execute(
+                "SELECT name, zone_id, policy, priority, cloudflare_credential FROM domains"):
             hosts = [
-                Hostname(name=h, server=s, backups=json.loads(b), gcore_target=g, cloudflare_record_id=r,
+                Hostname(name=h, server=s, targets=targets.get(h, {}), cloudflare_record_id=r,
                          origin_kind=ok, tunnel_target=tt, cname_target=ct, failover=bool(fo))
-                for h, s, b, g, r, ok, tt, ct, fo in self.conn.execute(
-                    "SELECT name, server, backups, gcore_target, cloudflare_record_id, origin_kind, tunnel_target, cname_target,"
+                for h, s, r, ok, tt, ct, fo in self.conn.execute(
+                    "SELECT name, server, cloudflare_record_id, origin_kind, tunnel_target, cname_target,"
                     " failover FROM hostnames"
                     " WHERE domain = ? ORDER BY length(name), name", (name,))
             ]
             domains[name] = Domain(zone_id=zone_id, policy=policy, priority=priority, hostnames=hosts,
-                                   cloudflare_credential=cf_cred, gcore_credential=gc_cred,
-                                   gcore_resource_id=gres, gcore_ssl_id=gssl, cert_not_after=cert_na)
+                                   cloudflare_credential=cf_cred, backups=domain_backups.get(name, []))
         return Inventory(servers=servers, domains=domains)
 
     # ---------- servidores ----------
@@ -160,8 +211,55 @@ class InventoryStore:
         return name
 
     def set_credentials(self, name: str, cloudflare: int | None, gcore: int | None) -> None:
-        self.conn.execute("UPDATE domains SET cloudflare_credential=?, gcore_credential=? WHERE name=?", (cloudflare, gcore, name))
-        self.conn.commit()
+        with self.conn:
+            self.conn.execute("UPDATE domains SET cloudflare_credential=? WHERE name=?", (cloudflare, name))
+            self._set_backup_credential(name, "gcore", gcore)
+
+    def _set_backup_credential(self, domain: str, provider: str, credential: int | None) -> None:
+        if provider == "gcore":
+            self.conn.execute("UPDATE domains SET gcore_credential=? WHERE name=?", (credential, domain))  # legacy
+        if credential is None and not self.conn.execute(
+                "SELECT 1 FROM domain_backups WHERE domain=? AND provider=?", (domain, provider)).fetchone():
+            return  # nothing to clear: no row is created for a backup the domain does not use
+        # A domain deleted meanwhile is skipped, as the UPDATE it replaces did.
+        self.conn.execute(
+            "INSERT INTO domain_backups (domain, provider, position, credential)"
+            " SELECT ?, ?, (SELECT COUNT(*) FROM domain_backups WHERE domain = ?), ?"
+            " WHERE EXISTS (SELECT 1 FROM domains WHERE name = ?)"
+            " ON CONFLICT(domain, provider) DO UPDATE SET credential=excluded.credential",
+            (domain, provider, domain, credential, domain))
+
+    def set_backup(self, domain: str, provider: str, *, resource_id, ssl_id, cert_not_after: str | None,
+                   target: str | None = None, hostnames: list[str] | tuple[str, ...] = ()) -> None:
+        """A backup CDN prepared for a domain: its resource, certificate and (for these hostnames)
+        the target to point them to."""
+        with self.conn:
+            # A domain or hostname removed while the preparation ran (minutes) is skipped, not an
+            # error: what the CDN already has must still be recorded for the rest.
+            self.conn.execute(
+                "INSERT INTO domain_backups (domain, provider, position, resource_id, ssl_id, cert_not_after)"
+                " SELECT ?, ?, (SELECT COUNT(*) FROM domain_backups WHERE domain = ?), ?, ?, ?"
+                " WHERE EXISTS (SELECT 1 FROM domains WHERE name = ?)"
+                " ON CONFLICT(domain, provider) DO UPDATE SET resource_id=excluded.resource_id, ssl_id=excluded.ssl_id,"
+                " cert_not_after=excluded.cert_not_after",
+                (domain, provider, domain, None if resource_id is None else str(resource_id),
+                 None if ssl_id is None else str(ssl_id), cert_not_after, domain))
+            if provider == "gcore":  # legacy columns, so a rollback to 0.4.x reads current values
+                self.conn.execute("UPDATE domains SET gcore_resource_id=?, gcore_ssl_id=?, cert_not_after=? WHERE name=?",
+                                  (resource_id, ssl_id, cert_not_after, domain))
+            for h in hostnames:
+                self._set_target(h, provider, target)
+
+    def _set_target(self, hostname: str, provider: str, target: str | None) -> None:
+        if provider == "gcore":
+            self.conn.execute("UPDATE hostnames SET gcore_target=? WHERE name=?", (target, hostname))  # legacy
+        if target:
+            self.conn.execute("INSERT INTO hostname_backups (hostname, provider, target)"
+                              " SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM hostnames WHERE name = ?)"
+                              " ON CONFLICT(hostname, provider) DO UPDATE SET target=excluded.target",
+                              (hostname, provider, target, hostname))
+        else:
+            self.conn.execute("DELETE FROM hostname_backups WHERE hostname=? AND provider=?", (hostname, provider))
 
     def assign_zone(self, name: str, zone_id: str, cloudflare: int) -> bool:
         """Asigna credencial y zone ID si el dominio aún no tiene credencial de Cloudflare."""
@@ -177,23 +275,26 @@ class InventoryStore:
 
     def upsert_hostname(
         self, domain: str, hostname: str, *, server: str, gcore_target: str | None = None,
-        cloudflare_record_id: str | None = None, backups: list[str] | None = None,
+        cloudflare_record_id: str | None = None, targets: dict[str, str] | None = None,
     ) -> None:
+        """targets: backup CDN key -> CNAME target (gcore_target is targets["gcore"]). Backups not
+        named keep their target."""
         hostname = normalize_hostname(hostname)
         if hostname != domain and not hostname.endswith("." + domain):
             raise ValueError(tr("{host} does not belong to {domain}", host=hostname, domain=domain))
         if not self.conn.execute("SELECT 1 FROM servers WHERE id = ?", (server,)).fetchone():
             raise ValueError(tr("unknown server: {server}", server=server))
-        if gcore_target:
-            gcore_target = normalize_hostname(gcore_target)
-        self.conn.execute(
-            "INSERT INTO hostnames (name, domain, server, backups, gcore_target, cloudflare_record_id)"
-            " VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET server=excluded.server,"
-            " gcore_target=excluded.gcore_target,"
-            " cloudflare_record_id=COALESCE(excluded.cloudflare_record_id, hostnames.cloudflare_record_id)",
-            (hostname, domain, server, json.dumps(backups or ["gcore"]), gcore_target or None, cloudflare_record_id),
-        )
-        self.conn.commit()
+        wanted: dict[str, str | None] = {"gcore": gcore_target, **(targets or {})}
+        normalized = {p: normalize_hostname(t) if t else None for p, t in wanted.items()}
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO hostnames (name, domain, server, backups, cloudflare_record_id)"
+                " VALUES (?, ?, ?, '[]', ?) ON CONFLICT(name) DO UPDATE SET server=excluded.server,"
+                " cloudflare_record_id=COALESCE(excluded.cloudflare_record_id, hostnames.cloudflare_record_id)",
+                (hostname, domain, server, cloudflare_record_id),
+            )
+            for provider, target in normalized.items():
+                self._set_target(hostname, provider, target)
 
     def set_cloudflare_record(self, hostname: str, record_id: str, origin_kind: str, tunnel_target: str | None,
                               cname_target: str | None = None) -> bool:
@@ -205,11 +306,8 @@ class InventoryStore:
 
     def set_gcore(self, domain: str, resource_id: int, ssl_id: int, cert_not_after: str, target: str,
                   hostnames: list[str]) -> None:
-        with self.conn:
-            self.conn.execute("UPDATE domains SET gcore_resource_id=?, gcore_ssl_id=?, cert_not_after=? WHERE name=?",
-                              (resource_id, ssl_id, cert_not_after, domain))
-            for h in hostnames:
-                self.conn.execute("UPDATE hostnames SET gcore_target=? WHERE name=?", (target, h))
+        self.set_backup(domain, "gcore", resource_id=resource_id, ssl_id=ssl_id, cert_not_after=cert_not_after,
+                        target=target, hostnames=hostnames)
 
     def set_failover(self, hostname: str, enabled: bool) -> None:
         self.conn.execute("UPDATE hostnames SET failover=? WHERE name=?", (int(enabled), hostname))
@@ -226,8 +324,8 @@ class InventoryStore:
         for name, d in inv.domains.items():
             self.upsert_domain(name, policy=d.policy, priority=d.priority, zone_id=d.zone_id)
             for h in d.hostnames:
-                self.upsert_hostname(name, h.name, server=h.server, gcore_target=h.gcore_target,
-                                     cloudflare_record_id=h.cloudflare_record_id, backups=list(h.backups))
+                self.upsert_hostname(name, h.name, server=h.server, targets=dict(h.targets),
+                                     cloudflare_record_id=h.cloudflare_record_id)
 
     def export_yaml(self) -> str:
         """Copia sin secretos: la IP de origen sale como referencia a variable de entorno."""

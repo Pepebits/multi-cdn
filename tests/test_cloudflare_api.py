@@ -32,7 +32,7 @@ def apply(change, dry_run=False, record_id="rec1"):
 
 
 def test_switch_to_gcore_sends_one_patch_with_an_unproxied_cname(api):
-    assert apply(cf.plan_to_gcore("example.com", "cl-test.gcorecdn.com.")) == "aplicado"
+    assert apply(cf.plan_to_backup("example.com", "cl-test.gcorecdn.com.")) == "aplicado"
     (request,) = api["requests"]
     assert request.method == "PATCH" and request.url.path == "/client/v4/zones/zone1/dns_records/rec1"
     assert request.headers["Authorization"] == "Bearer cf-token"
@@ -56,7 +56,7 @@ def test_the_origin_guard_runs_before_any_request(api):
 
 
 def test_dry_run_and_missing_ids_send_nothing(api):
-    change = cf.plan_to_gcore("example.com", "cl-test.gcorecdn.com")
+    change = cf.plan_to_backup("example.com", "cl-test.gcorecdn.com")
     assert apply(change, dry_run=True) == "simulado"
     with pytest.raises(ValueError):
         apply(change, record_id=None)
@@ -66,7 +66,7 @@ def test_dry_run_and_missing_ids_send_nothing(api):
 def test_a_rejected_change_raises_with_cloudflare_errors(api):
     api["answer"] = lambda r: httpx.Response(400, json={"success": False, "errors": [{"code": 9005, "message": "bad"}]})
     with pytest.raises(RuntimeError, match="9005"):
-        apply(cf.plan_to_gcore("example.com", "cl-test.gcorecdn.com"))
+        apply(cf.plan_to_backup("example.com", "cl-test.gcorecdn.com"))
 
 
 def test_web_records_are_read_page_by_page_without_keeping_the_origin_ip(api):
@@ -82,7 +82,8 @@ def test_web_records_are_read_page_by_page_without_keeping_the_origin_ip(api):
     by_name = {r["name"]: r for r in records}
     assert set(by_name) == {"example.com", "www.example.com", "dev.example.com"}
     assert by_name["example.com"]["origin_kind"] == "ip" and ORIGIN not in json.dumps(records)
-    assert by_name["www.example.com"]["to_backup"] is True
+    assert by_name["www.example.com"]["backup"] == "gcore"
+    assert by_name["example.com"]["backup"] is None
     assert by_name["dev.example.com"]["origin_kind"] == "tunnel"
     assert [r.url.params["page"] for r in api["requests"]] == ["1", "2"]
 
@@ -105,7 +106,7 @@ def test_an_html_error_page_is_reported_as_a_cloudflare_outage(api):
         asyncio.run(cf.list_web_records("cf-token", "zone1"))
     assert exc.value.status == 502
     with pytest.raises(cf.CloudflareUnavailable):
-        apply(cf.plan_to_gcore("example.com", "cl-test.gcorecdn.com"))
+        apply(cf.plan_to_backup("example.com", "cl-test.gcorecdn.com"))
 
 
 def test_a_5xx_or_429_with_a_json_body_is_an_outage_too(api):

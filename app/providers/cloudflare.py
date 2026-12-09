@@ -14,11 +14,11 @@ from dataclasses import dataclass
 import httpx
 
 from ..i18n import tn
+from . import backups
 
 API = "https://api.cloudflare.com/client/v4"
 AUTO_TTL = 1
 TUNNEL_SUFFIX = ".cfargotunnel.com"
-BACKUP_CDN_SUFFIXES = (".gcorecdn.com", ".gcdn.co", ".gcorelabs.net")
 
 
 def is_tunnel_target(content: str) -> bool:
@@ -83,18 +83,19 @@ def guard(change: DnsChange, origin_ips: set[str]) -> None:
     if change.type == "CNAME":
         if _is_ip(change.content) or change.content in origin_ips:
             raise OriginExposureError(tn("{host}: the CNAME points to an IP", host=change.hostname))
-        target = change.content.rstrip(".").lower()
-        if not change.proxied and not target.endswith(BACKUP_CDN_SUFFIXES):
+        to_backup = backups.by_target(change.content) is not None
+        if not change.proxied and not to_backup:
             # un CNAME sin proxy hacia cualquier otro nombre podría acabar resolviendo a la IP de origen
             raise OriginExposureError(tn("{host}: an unproxied CNAME can only point to the backup CDN",
                                          host=change.hostname))
-        if change.proxied and target.endswith(BACKUP_CDN_SUFFIXES):
+        if change.proxied and to_backup:
             raise OriginExposureError(tn("{host}: the CNAME to the backup CDN must be DNS Only", host=change.hostname))
         return
     raise OriginExposureError(tn("{host}: record type not allowed ({type})", host=change.hostname, type=change.type))
 
 
-def plan_to_gcore(hostname: str, target: str) -> DnsChange:
+def plan_to_backup(hostname: str, target: str) -> DnsChange:
+    """DNS Only CNAME to a backup CDN's edge (the guard refuses any target outside backups)."""
     return DnsChange(hostname, "CNAME", target.rstrip("."), proxied=False, ttl=60)
 
 
@@ -198,9 +199,9 @@ async def list_web_records(token: str, zone_id: str) -> list[dict]:
                         # el contenido de A/AAAA es la IP de origen: no se conserva
                         "tunnel_target": rec["content"] if tunnel else None,
                         "cname_target": rec["content"] if rec["type"] == "CNAME" and not tunnel else None,
-                        # registro actual apuntando al CDN de respaldo (sin proxy)
-                        "to_backup": rec["type"] == "CNAME" and not rec.get("proxied")
-                        and rec["content"].rstrip(".").lower().endswith(BACKUP_CDN_SUFFIXES),
+                        # registro actual apuntando a un CDN de respaldo (sin proxy): su clave, o None
+                        "backup": backups.by_target(rec["content"])
+                        if rec["type"] == "CNAME" and not rec.get("proxied") else None,
                     })
             info = body.get("result_info", {})
             if page >= info.get("total_pages", 1):

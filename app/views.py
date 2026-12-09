@@ -7,6 +7,7 @@ from datetime import datetime
 
 from .config import Domain, Inventory
 from .i18n import N_, tr, trn
+from .providers import backups
 from .signals.dnscheck import Resolution
 from .signals.hayahora import ISPS, FeedSnapshot
 
@@ -109,7 +110,7 @@ def build_domain(
         if provider == "cloudflare" and res:
             cf_ips.update(res.ips)
         tunnel = h.origin_kind == "tunnel"
-        label = tr(PROVIDER_LABEL.get(provider, provider))
+        label = tr(PROVIDER_LABEL.get(provider) or backups.label(provider))
         dns_text = _dns_text(res, provider)
         if tunnel and provider == "cloudflare":
             label, dns_text = "Cloudflare Tunnel", "CNAME → Cloudflare Tunnel (proxied)"
@@ -135,13 +136,13 @@ def build_domain(
         status = "origin"
     elif providers == {"cloudflare"}:
         status = "cloudflare"
-    elif providers == {"gcore"}:
-        status = "gcore"
+    elif len(providers) == 1 and backups.is_backup(next(iter(providers))):
+        status = next(iter(providers))  # the backup CDN's key
     elif providers <= {"unresolved"}:
         status = "unknown"
     else:
         status = "mixed"
-    label, tone = STATUS[status]
+    label, tone = STATUS.get(status) or (backups.label(status), "backup")
 
     # Todas las IPs vistas hace poco, no solo las de la última consulta: Cloudflare las rota.
     watched = cf_ips | set(known_cf_ips)

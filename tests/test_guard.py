@@ -8,14 +8,14 @@ from app.providers.cloudflare import (
     OriginExposureError,
     guard,
     plan_to_cloudflare,
-    plan_to_gcore,
+    plan_to_backup,
 )
 
 ORIGIN = {"192.0.2.10"}
 
 
 def test_switch_to_gcore_is_allowed():
-    guard(plan_to_gcore("example.com", "example-com.a.gcdn.co."), ORIGIN)
+    guard(plan_to_backup("example.com", "example-com.a.gcdn.co."), ORIGIN)
 
 
 def test_restore_proxied_origin_is_allowed():
@@ -48,7 +48,7 @@ def test_guard_runs_even_in_dry_run():
 def test_no_token_forces_dry_run():
     cf = CloudflareDNS(token=None, origin_ips=ORIGIN, dry_run=False)
     assert cf.dry_run
-    assert asyncio.run(cf.apply(None, None, plan_to_gcore("example.com", "x.a.gcdn.co"))) == "simulado"
+    assert asyncio.run(cf.apply(None, None, plan_to_backup("example.com", "x.a.gcdn.co"))) == "simulado"
 
 
 def test_tunnel_restore_is_allowed_only_proxied():

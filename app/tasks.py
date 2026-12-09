@@ -19,6 +19,7 @@ import httpx
 from . import alerts, error_reporting, event_codes, i18n
 from .engine import failover
 from .i18n import tn, tnn
+from .providers import backups
 from .providers import cloudflare as cf
 from .signals import calendar as match_calendar
 from .signals import dnscheck, hayahora
@@ -99,7 +100,7 @@ def feed_mode(state: State, now: datetime | None = None) -> tuple[int, str | Non
         reason = "calendar"
     elif calendar.active(now, max(failover.match_lead(state, p) for p in failover.PRIORITIES)):
         reason = "match"
-    elif any(r.provider == "gcore" for r in state.resolutions.values()) \
+    elif any(backups.is_backup(r.provider) for r in state.resolutions.values()) \
             or any(state.engine.get(n).sim_backup for n in state.inventory.domains):
         reason = "gcore"
     elif state.blocked_domains or feed.blocked_ips() >= FEED_FAST_MASS:
@@ -258,7 +259,7 @@ def check_block_transitions(state: State, now: datetime | None = None) -> None:
             if d.status == "cloudflare":
                 where = (tn("still on Cloudflare: automatic switching will switch it to Gcore") if is_auto
                          else tn("still on Cloudflare: consider switching to Gcore"))
-            elif d.status == "gcore":
+            elif backups.is_backup(d.status):
                 where = tn("already served by Gcore")
             else:
                 from .views import STATUS
@@ -403,7 +404,8 @@ async def refresh_cloudflare(state: State, alert: bool = True) -> None:
         for h in domain.hostnames:
             r = records.get(h.name)
             if r:
-                state.cf_live[h.name] = {"to_backup": r.get("to_backup", False), "target": r.get("cname_target")}
+                state.cf_live[h.name] = {"to_backup": bool(r.get("backup")), "backup": r.get("backup"),
+                                         "target": r.get("cname_target")}
             # Solo mientras sigue en Cloudflare: si ya apunta a Gcore, el registro actual no es el original.
             if r and r["proxied"] and (r["id"], r["origin_kind"], r["tunnel_target"], r["cname_target"]) != (
                     h.cloudflare_record_id, h.origin_kind, h.tunnel_target, h.cname_target):
@@ -453,12 +455,14 @@ def check_cloudflare_read(state: State, now: datetime | None = None) -> None:
 
 
 def apply_cf_live(state: State) -> None:
-    """Cloudflare aplana el CNAME del dominio raíz: el DNS público solo muestra las IPs de Gcore.
-    Si el registro real (API) es un CNAME sin proxy hacia Gcore, ese hostname está en Gcore."""
+    """Cloudflare aplana el CNAME del dominio raíz: el DNS público solo muestra las IPs del respaldo.
+    Si el registro real (API) es un CNAME sin proxy hacia un CDN de respaldo, ese hostname está en él."""
     for name, res in list(state.resolutions.items()):
         live = state.cf_live.get(name)
         if live and live["to_backup"] and res.provider == "other":
-            state.resolutions[name] = replace(res, provider="gcore", cname=(live["target"] or "") + ".")
+            provider = live.get("backup") or backups.by_target(live["target"])
+            if provider:
+                state.resolutions[name] = replace(res, provider=provider, cname=(live["target"] or "") + ".")
 
 
 CHANNEL_RECHECK_INTERVAL = 600
@@ -563,7 +567,6 @@ async def watch_gcore(state: State, now: datetime | None = None) -> None:
 
 
 DNS_PROPAGATION_LIMIT = timedelta(minutes=30)
-CDN_NAME = {"gcore": "Gcore", "cloudflare": "Cloudflare"}
 
 
 def expect_dns(state: State, domain: str, target: str, hostnames: list[str], now: datetime | None = None) -> None:
@@ -583,7 +586,7 @@ def check_propagation(state: State, now: datetime | None = None) -> None:
     now = now or datetime.now(UTC)
     for domain, (target, hostnames, since) in list(state.pending_dns.items()):
         seen = {(r.provider if (r := state.resolutions.get(h)) else None) for h in hostnames}
-        cdn = CDN_NAME.get(target, target)
+        cdn = backups.label(target)
         if seen == {target}:
             del state.pending_dns[domain]
             state.events.add(actor="auto", kind="verify", domain=domain, summary=tn(
