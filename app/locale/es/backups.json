@@ -187,5 +187,7 @@
   "{n} of {total} domains on a backup CDN": "{n} de {total} dominios en un CDN de respaldo",
   "{reasons} (not {skipped})": "{reasons} (no {skipped})",
   "{target} is not a {cdn} target": "{target} no es un destino de {cdn}",
-  "{time} on a backup CDN": "{time} en un CDN de respaldo"
+  "{time} on a backup CDN": "{time} en un CDN de respaldo",
+  "the domain link": "la vinculación del dominio",
+  "{host} is already linked to another Fastly service ({service}): unlink it there first": "{host} ya está vinculado a otro servicio de Fastly ({service}): desvincúlalo allí primero"
 }

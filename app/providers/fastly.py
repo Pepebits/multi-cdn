@@ -2,7 +2,9 @@
 
 Implements the backup CDN interface described in providers/backups.py.
 
-- Service "multicdn-<domain>": the hostnames, one HTTPS backend to the origin (certificate
+- Domains are versionless (domain management API, required on accounts since September 2025):
+  linked to the service, marked with DOMAIN_MARK, never taken from another service.
+- Service "multicdn-<domain>": one HTTPS backend to the origin (certificate
   verified against the primary hostname), the X-Origin-Auth header, no caching unless the origin
   asks for it (default TTL 0), HTTP → HTTPS and the client IP appended to X-Forwarded-For.
   Active versions are locked: every change goes into a clone that is then activated.
@@ -126,14 +128,6 @@ async def ensure_service(token: str, req: Provision) -> tuple[str, int, set[str]
         version = await _editable_version(c, service_id)
         base = f"/service/{service_id}/version/{version}"
 
-        current = {d["name"] for d in _check(await c.get(f"{base}/domain"), N_("the domain list")) or []}
-        for host in req.hostnames:
-            if host not in current:
-                _check(await c.post(f"{base}/domain", data=_form({"name": host})), N_("the domain creation"))
-        removed = current - set(req.hostnames)
-        for host in removed:
-            _check(await c.delete(f"{base}/domain/{host}"), N_("the domain removal"))
-
         # One HTTPS backend; each request keeps the Host the visitor asked for. The origin's
         # certificate is checked against the primary hostname, which is also the SNI.
         await _upsert(c, base, "backend", BACKEND, {
@@ -173,7 +167,73 @@ async def ensure_service(token: str, req: Provision) -> tuple[str, int, set[str]
             raise FastlyError(tn("Fastly rejected the configuration: {errors}",
                                  errors="; ".join(valid.get("errors") or [valid.get("msg") or "?"])), 400)
         _check(await c.put(f"{base}/activate"), N_("the version activation"))
+        removed = await _sync_domains(c, service_id, req.hostnames)
     return service_id, version, removed
+
+
+# Domains are versionless: linked to the service outside its versions. Accounts created since
+# September 2025 refuse the classic per-version domain API.
+DOMAINS = "/domain-management/v1/domains"
+DOMAIN_MARK = "multi-cdn: backup managed by the panel"   # description of the domains it creates
+
+
+async def _domains(c: httpx.AsyncClient, **filters: str) -> list[dict]:
+    out: list[dict] = []
+    cursor = ""
+    while True:
+        params: dict[str, Any] = filters | {"limit": 100} | ({"cursor": cursor} if cursor else {})
+        body = _check(await c.get(DOMAINS, params=params), N_("the domain list")) or {}
+        out += body.get("data") or []
+        cursor = (body.get("meta") or {}).get("next_cursor")
+        if not cursor:
+            return out
+
+
+async def _linked_domains(c: httpx.AsyncClient, service_id: str) -> dict[str, dict]:
+    return {d["fqdn"]: d for d in await _domains(c, service_id=service_id)}
+
+
+async def _delete_released_domains(c: httpx.AsyncClient, domain: str) -> None:
+    """The panel's domains of this zone left unlinked because a certificate still named them: once
+    that certificate is gone Fastly lets them go. Someone else's domains are never touched."""
+    for d in await _domains(c):
+        fqdn = d.get("fqdn") or ""
+        if d.get("description") == DOMAIN_MARK and not d.get("service_id") \
+                and (fqdn == domain or fqdn.endswith("." + domain)):
+            await c.delete(f"{DOMAINS}/{d['id']}")  # still named by a certificate: refused, next time
+
+
+async def _sync_domains(c: httpx.AsyncClient, service_id: str, hostnames: list[str]) -> set[str]:
+    """Link every hostname to the service and drop the ones that left. Returns those."""
+    linked = await _linked_domains(c, service_id)
+    for host in hostnames:
+        if host in linked:
+            continue
+        found = (_check(await c.get(DOMAINS, params={"fqdn": host}), N_("the domain list")) or {}).get("data") or []
+        existing = next((d for d in found if d.get("fqdn") == host), None)
+        if existing is None:
+            _check(await c.post(DOMAINS, json={"fqdn": host, "service_id": service_id,
+                                                        "description": DOMAIN_MARK}), N_("the domain creation"))
+        elif not existing.get("service_id"):
+            _check(await c.patch(f"{DOMAINS}/{existing['id']}", json={"service_id": service_id}),
+                   N_("the domain link"))
+        else:  # someone else's: never taken over
+            raise FastlyError(tn("{host} is already linked to another Fastly service ({service}): unlink it there "
+                                 "first", host=host, service=existing["service_id"]), 409)
+    removed = set(linked) - set(hostnames)
+    for host in removed:
+        await _release_domain(c, linked[host])
+    return removed
+
+
+async def _release_domain(c: httpx.AsyncClient, domain: dict) -> None:
+    """Delete a domain, or at least unlink it from the service: Fastly refuses to delete one that a
+    certificate still names (until a renewal without it replaces ours). An unlinked domain serves
+    nothing, and a later preparation that wants it links it again."""
+    r = await c.delete(f"{DOMAINS}/{domain['id']}")
+    if r.status_code in (200, 204, 404):
+        return
+    _check(await c.patch(f"{DOMAINS}/{domain['id']}", json={"service_id": None}), N_("the domain removal"))
 
 
 # ---------------------------------------------------------------- TLS (own certificate)
@@ -299,6 +359,7 @@ async def provision(token: str, req: Provision) -> Provisioned:
                    target=target))
         try:
             await _delete_unused_keys(c, req.domain)
+            await _delete_released_domains(c, req.domain)
         except (FastlyError, httpx.HTTPError):
             pass  # only tidiness
     req.log(tr("WebSockets are not enabled on Fastly (a separate product): connections that need them fail while "
@@ -314,14 +375,16 @@ async def resource_status(token: str, resource_id: str) -> str:
 
 
 async def delete_resource(token: str, resource_id: str) -> None:
-    """The service (deactivated first, as Fastly requires), its TLS activations, certificate and keys."""
+    """The service (deactivated first, as Fastly requires), its domains, TLS activations, certificate
+    and keys."""
     async with _client(token) as c:
         r = await c.get(f"/service/{resource_id}/details")
         if r.status_code == 404:
             return
         details = _check(r, N_("the service read"))
         active = details.get("active_version") or {}
-        hosts = [d["name"] for d in (details.get("version") or active).get("domains") or []]
+        domains = await _linked_domains(c, resource_id)
+        hosts = list(domains)
         name = details.get("name") or ""
         domain = name[len(SERVICE_PREFIX):] if name.startswith(SERVICE_PREFIX) else None
         ours = {x["id"] for x in await _certificates(c)
@@ -332,16 +395,19 @@ async def delete_resource(token: str, resource_id: str) -> None:
             if (act := await _activation(c, host)) is not None and _rel(act, "tls_certificate") in ours:
                 certs.add(_rel(act, "tls_certificate"))
                 _check(await c.delete(f"/tls/activations/{act['id']}"), N_("the TLS activation removal"))
+        for cert in filter(None, certs):
+            # Before the domains: Fastly does not delete a domain a certificate names. Best effort:
+            # a refused one only means the domains are unlinked instead of deleted.
+            await c.delete(f"/tls/certificates/{cert}")
+        for d in domains.values():
+            await _release_domain(c, d)
         if active.get("number"):
             _check(await c.put(f"/service/{resource_id}/version/{active['number']}/deactivate"),
                    N_("the service deactivation"))
         _check(await c.delete(f"/service/{resource_id}"), N_("the service deletion"))
-        for cert in filter(None, certs):
-            # Best effort: the service is already gone, and Fastly may still be removing the
-            # activations. A certificate left behind is unused and costs nothing.
-            await c.delete(f"/tls/certificates/{cert}")
         if domain:
             await _delete_unused_keys(c, domain)
+            await _delete_released_domains(c, domain)
 
 
 async def delete_certificate(token: str, ssl_id: str) -> None:

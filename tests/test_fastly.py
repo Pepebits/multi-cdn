@@ -27,6 +27,10 @@ def _req(**kw) -> backups.Provision:
     return backups.Provision(**(base | kw))
 
 
+def linked(api, sid):
+    return {d["fqdn"] for d in api.domains.values() if d["service_id"] == sid}
+
+
 class FakeFastly:
     """Just enough of api.fastly.com: one account, services with versions, TLS objects."""
 
@@ -36,6 +40,8 @@ class FakeFastly:
         self.certs: dict[str, dict] = {}
         self.activations: dict[str, dict] = {}   # hostname -> activation
         self.keys: dict[str, str] = {}
+        self.domains: dict[str, dict] = {}       # versionless: id -> {fqdn, service_id, description}
+        self.cert_hosts: dict[str, set] = {}     # certificate -> hostnames it was activated on
         self.calls: list[tuple[str, str]] = []
         self.patch_fails = False
 
@@ -44,7 +50,8 @@ class FakeFastly:
         self.calls.append((method, path))
         form = {k: v[0] for k, v in parse_qs(request.content.decode()).items()} \
             if request.headers.get("content-type", "").startswith("application/x-www-form-urlencoded") else {}
-        body = json.loads(request.content) if request.headers.get("content-type") == fastly.JSONAPI else {}
+        body = json.loads(request.content) if request.headers.get("content-type") in (
+            fastly.JSONAPI, "application/json") else {}
         parts = path.strip("/").split("/")
 
         if path == "/tokens/self":
@@ -56,7 +63,7 @@ class FakeFastly:
         if path == "/service" and method == "POST":
             sid = f"SVC{len(self.services) + 1}"
             self.services[sid] = {"id": sid, "name": form["name"]}
-            self.versions[(sid, 1)] = {"number": 1, "active": False, "locked": False, "domain": {}, "backend": {},
+            self.versions[(sid, 1)] = {"number": 1, "active": False, "locked": False, "backend": {},
                                        "header": {}, "request_settings": {}, "settings": {},
                                        "condition": {}, "cache_settings": {}}
             return httpx.Response(200, json={"id": sid, "versions": [{"number": 1}]})
@@ -75,9 +82,8 @@ class FakeFastly:
                     "id": sid, "name": self.services[sid]["name"],
                     "versions": [{"number": n, "active": self.versions[(sid, n)]["active"],
                                   "locked": self.versions[(sid, n)]["locked"]} for n in mine],
-                    "active_version": active and {"number": active["number"],
-                                                  "domains": [{"name": d} for d in active["domain"]]},
-                    "version": {"number": latest["number"], "domains": [{"name": d} for d in latest["domain"]]}})
+                    "active_version": active and {"number": active["number"]},
+                    "version": {"number": latest["number"]}})
             if parts[2] == "version":
                 n = int(parts[3])
                 v = self.versions[(sid, n)]
@@ -116,6 +122,31 @@ class FakeFastly:
                 if method == "DELETE":
                     objs.pop(name, None)
                     return httpx.Response(200, json={"status": "ok"})
+        if path == fastly.DOMAINS and method == "GET":
+            q = request.url.params
+            found = [{"id": i, **d} for i, d in self.domains.items()
+                     if ("fqdn" not in q or d["fqdn"] == q["fqdn"]) and ("service_id" not in q or d["service_id"] == q["service_id"])]
+            return httpx.Response(200, json={"data": found, "meta": {"total": len(found), "limit": 100}})
+        if path == fastly.DOMAINS and method == "POST":
+            if any(d["fqdn"] == body["fqdn"] for d in self.domains.values()):
+                return httpx.Response(409, json={"errors": [{"title": "already exists"}]})
+            did = f"DOM{len(self.domains) + 1}"
+            self.domains[did] = {"fqdn": body["fqdn"], "service_id": body.get("service_id"),
+                                 "description": body.get("description")}
+            return httpx.Response(201, json={"id": did, **self.domains[did]})
+        if path.startswith(fastly.DOMAINS + "/"):
+            did = parts[-1]
+            if did not in self.domains:
+                return httpx.Response(404, json={"errors": [{"title": "not found"}]})
+            if method == "PATCH":
+                self.domains[did]["service_id"] = body["service_id"]
+                return httpx.Response(200, json={"id": did, **self.domains[did]})
+            if method == "DELETE":
+                named = [c for c, hosts in self.cert_hosts.items() if c in self.certs and self.domains[did]["fqdn"] in hosts]
+                if named:
+                    return httpx.Response(400, json={"errors": [{"title": "Invalid value for certificates"}]})
+                del self.domains[did]
+                return httpx.Response(204)
         if path == "/tls/private_keys" and method == "POST":
             key = body["data"]["attributes"]["key"]
             if key in self.keys.values():
@@ -166,6 +197,7 @@ class FakeFastly:
             rel = body["data"]["relationships"]
             host = rel["tls_domain"]["data"]["id"]
             self.activations[host] = {"id": f"ACT-{host}", "cert": rel["tls_certificate"]["data"]["id"]}
+            self.cert_hosts.setdefault(self.activations[host]["cert"], set()).add(host)
             return httpx.Response(201, json={"data": activation(host)})
         if parts[:2] == ["tls", "activations"] and method in ("PATCH", "DELETE"):
             host = next(h for h, a in self.activations.items() if a["id"] == parts[2])
@@ -173,6 +205,7 @@ class FakeFastly:
                 del self.activations[host]
                 return httpx.Response(204)
             self.activations[host]["cert"] = body["data"]["relationships"]["tls_certificate"]["data"]["id"]
+            self.cert_hosts.setdefault(self.activations[host]["cert"], set()).add(host)
             return httpx.Response(200, json={"data": activation(host)})
         if path == "/tls/configurations/CFG":
             return httpx.Response(200, json={
@@ -203,7 +236,8 @@ def test_provision_creates_the_service_and_its_tls(api):
     done = asyncio.run(fastly.provision("tok", _req(lines=lines)))
     assert done == backups.Provisioned(resource_id="SVC1", ssl_id="CERT1", target="t.sni.global.fastly.net")
     v = api.versions[("SVC1", 1)]
-    assert v["active"] and set(v["domain"]) == {"example.com", "www.example.com"}
+    assert v["active"] and linked(api, "SVC1") == {"example.com", "www.example.com"}
+    assert {d["description"] for d in api.domains.values()} == {fastly.DOMAIN_MARK}
     backend = v["backend"]["origin"]
     assert backend["address"] == "192.0.2.10" and backend["port"] == "443" and backend["use_ssl"] == "1"
     assert backend["ssl_check_cert"] == "1" and backend["ssl_cert_hostname"] == backend["ssl_sni_hostname"] == "example.com"
@@ -242,7 +276,33 @@ def test_a_certificate_fastly_will_not_replace_is_uploaded_anew(api):
 def test_hostnames_that_left_the_domain_leave_the_service(api):
     asyncio.run(fastly.provision("tok", _req()))
     asyncio.run(fastly.provision("tok", _req(hostnames=["example.com"])))
-    assert set(api.versions[("SVC1", 2)]["domain"]) == {"example.com"}
+    assert linked(api, "SVC1") == {"example.com"}
+    # The certificate still names www: Fastly keeps the domain, unlinked, until it is replaced.
+    assert {d["fqdn"]: d["service_id"] for d in api.domains.values()} == {"example.com": "SVC1", "www.example.com": None}
+    api.cert_hosts.clear()  # a renewal without www replaced the certificate
+    asyncio.run(fastly.provision("tok", _req(hostnames=["example.com"])))
+    assert [d["fqdn"] for d in api.domains.values()] == ["example.com"]
+
+
+def test_a_domain_on_someone_elses_service_is_not_taken(api):
+    api.domains["X"] = {"fqdn": "www.example.com", "service_id": "OTHER", "description": None}
+    with pytest.raises(fastly.FastlyError) as err:
+        asyncio.run(fastly.provision("tok", _req()))
+    assert err.value.status == 409 and api.domains["X"]["service_id"] == "OTHER"
+
+
+def test_an_unlinked_domain_is_linked_again(api):
+    api.domains["X"] = {"fqdn": "www.example.com", "service_id": None, "description": fastly.DOMAIN_MARK}
+    asyncio.run(fastly.provision("tok", _req()))
+    assert api.domains["X"]["service_id"] == "SVC1" and len(api.domains) == 2
+
+
+def test_only_the_panels_released_domains_are_cleaned_up(api):
+    api.domains["MINE"] = {"fqdn": "old.example.com", "service_id": None, "description": fastly.DOMAIN_MARK}
+    api.domains["USER"] = {"fqdn": "other.example.com", "service_id": None, "description": "by hand"}
+    api.domains["ELSE"] = {"fqdn": "old.example.org", "service_id": None, "description": fastly.DOMAIN_MARK}
+    asyncio.run(fastly.provision("tok", _req()))
+    assert {"USER", "ELSE"} <= set(api.domains) and "MINE" not in api.domains
 
 
 def test_a_secret_that_would_break_the_vcl_is_refused(api):
@@ -257,7 +317,7 @@ def test_status_and_delete(api):
         asyncio.run(fastly.resource_status("tok", "NOPE"))
     assert err.value.status == 404 and isinstance(err.value, backups.ProviderError)
     asyncio.run(fastly.delete_resource("tok", "SVC1"))
-    assert not api.services and not api.activations and not api.certs
+    assert not api.services and not api.activations and not api.certs and not api.domains
     asyncio.run(fastly.delete_resource("tok", "SVC1"))  # already gone: nothing to do
 
 
