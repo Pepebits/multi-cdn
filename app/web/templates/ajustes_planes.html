@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Plans and usage") }}{% endblock %}
+{% block crumb %}{{ m.crumbs(_('Plans and usage'), [(_('Settings'), '/ajustes/cuentas')]) }}{% endblock %}
+{% block heading %}{{ _("Settings") }} · {{ tab_label }}{% endblock %}
+
+{% block content %}
+{{ m.settings_tabs(tab) }}
+
+{{ m.card_flash(flash, 'planes') }}
+<p class="notice plans-intro">{{ m.icon('info') }} {{ _("Neither CDN stops serving when the plan's allowance runs out: both charge the card on file for the rest. The panel reads each account's usage every hour and alerts at 70 %, 90 % and 100 %.") }}</p>
+
+<div class="plans">
+  {% for key, pl in plans.items() %}{% set pub = pl.published %}{% set a = pl.allowance %}{% set p = pub.prices %}
+  <section class="card plan" id="plan-{{ key }}" aria-labelledby="plan-{{ key }}-titulo">
+    <div class="card__head">
+      <h2 id="plan-{{ key }}-titulo">{{ m.icon('cloud') }} {{ cdn_label(key) }}</h2>
+      <span class="row"><span class="pill pill--neutral">{{ _('Custom plan') if a.custom else _(pub.name) }}</span><a class="mono" href="{{ pub.source }}" target="_blank" rel="noopener noreferrer">{{ _("Prices") }}<span class="visually-hidden"> {{ _("of {cdn}", cdn=cdn_label(key)) }}</span></a></span>
+    </div>
+    {{ m.card_flash(flash, 'plan-' ~ key) }}
+    <div class="card__body stack-gap">
+      {% for u in accounts[key] %}
+      <div class="plan__month">
+        <div class="plan__month-head">
+          <h3>{{ _("This month") }}{% if accounts[key]|length > 1 %} · «{{ u.label }}»{% endif %}</h3>
+          {% if u.error %}<span class="pill pill--nodata">{{ _("No data") }}</span>
+          {% elif u.over_plan %}<span class="pill pill--blocked">{{ _("Over the plan") }}</span>
+          {% else %}<span class="pill pill--free">{{ _("Within the plan") }}</span>{% endif %}
+        </div>
+        {% if u.error %}
+        <p class="help flush">{{ _("Could not read the usage: {error}", error=u.error) }}</p>
+        {% else %}
+        {{ m.usage_meters(u) }}
+        {% if u.extra_cost_text %}<p class="notice notice--error flush plan__cost">{{ m.icon('alert') }} <span>{{ _("Estimated charge beyond the plan this month:") }} <strong class="mono">~{{ u.extra_cost_text }}</strong></span></p>{% endif %}
+        <p class="help flush mono">{{ _m("read at {time}", time=u.checked_at|hhmm) }}</p>
+        {% endif %}
+      </div>
+      {% else %}
+      <p class="help flush">{{ _m('No {cdn} account yet: add it in <a href="/ajustes/cuentas">Provider accounts</a>.', cdn=cdn_label(key)) if not has_creds[key] else _('Usage not read yet: it is read every hour.') }}</p>
+      {% endfor %}
+
+      <div class="plan__terms">
+        <div>
+          <h3>{{ _("Included each month") }}</h3>
+          <p class="mono flush">{{ a.traffic_gb }} GB{% if a.requests %} · {{ a.requests|count }} {{ _("requests") }}{% endif %}{% if a.tls_domains is not none %} · {{ _("{n} TLS domains", n=a.tls_domains) }}{% endif %}</p>
+        </div>
+        <div>
+          <h3>{{ _("Beyond it") }}</h3>
+          {% if a.prices %}
+          <p class="mono flush">{{ money(p.per_gb, p.currency) }} / GB · {{ money(p.per_million_requests, p.currency) }} / {{ _("million requests") }}{% if p.per_tls_domain %} · {{ _("{price} a month per TLS domain", price=money(p.per_tls_domain, p.currency)) }}{% endif %}</p>
+          {% else %}
+          <p class="flush">{{ _("What your contract says: no estimate.") }}</p>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <form method="post" action="/ajustes/planes/cuota" class="card__foot plan__form">{{ csrf_field() }}
+      <input type="hidden" name="cdn" value="{{ key }}">
+      <fieldset class="seg">
+        <legend class="visually-hidden">{{ _("Plan of {cdn}", cdn=cdn_label(key)) }}</legend>
+        <label><input type="radio" name="plan" value="0" {% if not a.custom %}checked{% endif %}><span>{{ _("Published plan") }}</span></label>
+        <label><input type="radio" name="plan" value="1" {% if a.custom %}checked{% endif %}><span>{{ _("Custom plan") }}</span></label>
+      </fieldset>
+      <div class="plan__custom">
+        <p class="help flush">{{ _("A contract or package: what it includes each month.") }}</p>
+        <div class="form-inline">
+          <div>
+            <label for="{{ key }}-quota">{{ _("Traffic (GB)") }}</label>
+            <input id="{{ key }}-quota" type="number" name="quota_gb" value="{{ pl.quota_gb }}" min="1" max="1000000" required>
+          </div>
+          <div>
+            <label for="{{ key }}-requests">{{ _("Requests (millions)") }}</label>
+            <input id="{{ key }}-requests" type="number" name="requests_m" value="{{ pl.requests_m }}" min="1" max="10000000" required>
+          </div>
+          {% if pub.tls_domains is not none %}
+          <div>
+            <label for="{{ key }}-tls">{{ _("TLS domains") }}</label>
+            <input id="{{ key }}-tls" type="number" name="tls_domains" value="{{ pl.tls_domains }}" min="0" max="100000" required>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+      <div class="actions-end"><button class="btn btn--primary" type="submit">{{ _("Save {cdn} plan", cdn=cdn_label(key)) }}</button></div>
+    </form>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

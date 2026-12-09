@@ -772,3 +772,92 @@ details.more[open] > summary { margin-bottom: 0; }
 .session__meta { display: block; margin: 2px 0 0; }
 dialog.confirm { width: min(480px, calc(100vw - 32px)); }
 dialog.confirm .dialog__head h2 { font-size: 1.15rem; }
+
+/* ---------- Plans and usage of the backup CDNs ---------- */
+.plans-intro { margin: 0 0 16px; font-weight: 500; }
+.plans { display: grid; gap: 16px; align-items: start; }
+@media (min-width: 1100px) { .plans { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.plan h3 { margin: 0; font: 700 0.72rem/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.plan__month { display: grid; gap: 10px; }
+.plan__month-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.plan__cost { display: flex; gap: 8px; align-items: center; }
+.plan__terms { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.plan__terms > div { border: 2px solid var(--border); background: var(--surface); padding: 10px 12px; display: grid; gap: 6px; }
+.plan__terms .mono { font-size: 0.85rem; overflow-wrap: anywhere; }
+.plan__form { display: grid; gap: 12px; }
+/* The custom allowance only matters for a custom plan (where :has is supported; elsewhere it stays visible). */
+.plan__form:has(input[name="plan"][value="0"]:checked) .plan__custom { display: none; }
+.plan__custom { display: grid; gap: 8px; }
+
+.umeter { display: grid; gap: 4px; }
+.umeter__head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-weight: 600; }
+.umeter__note { display: block; margin: 0; font-weight: 400; }
+.umeter__fig { font-size: 0.85rem; white-space: nowrap; }
+.umeter--ok .meter span { background: var(--ok-solid-bg); }
+.umeter--near .meter span { background: var(--yellow); }
+.umeter--over .meter span { background: var(--danger-fg); }
+.umeter--over .umeter__fig { color: var(--danger-fg); }
+
+/* Segmented control: radios that look like two joined buttons. */
+.seg { display: inline-flex; border: 2px solid var(--border); box-shadow: var(--shadow-sm); margin: 0; padding: 0; width: fit-content; }
+.seg label { margin: 0; position: relative; }
+.seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.seg span { display: block; padding: 8px 14px; font-weight: 700; background: var(--card); cursor: pointer; }
+.seg label + label span { border-left: 2px solid var(--border); }
+.seg input:checked + span { background: var(--yellow); color: #1c1b1b; }
+.seg input:focus-visible + span { outline: 3px solid var(--text); outline-offset: -5px; }
+
+/* Overview: values never cut (a long word wraps instead of overflowing the card) */
+.stat__value { overflow-wrap: anywhere; }
+.stats .stat__value { font-size: clamp(1.2rem, 1.1rem + 0.6vw, 1.6rem); }
+.backup-usage { margin-top: 16px; }
+.backup-usage__list { list-style: none; margin: 0; padding: 0; }
+.backup-usage__list > li { padding: 14px 16px; display: grid; gap: 10px; }
+.backup-usage__list > li + li { border-top: 1px solid var(--line); }
+@media (min-width: 900px) {
+  .backup-usage__list > li { grid-template-columns: 180px 1fr; align-items: start; column-gap: 24px; }
+  .backup-usage__meters { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px 24px; }
+  .backup-usage__cost { grid-column: 2; }
+}
+.backup-usage__meters { display: grid; gap: 10px; }
+.backup-usage__name { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 1.05rem; }
+.backup-usage__cost { margin: 0; color: var(--danger-fg); font-weight: 700; font-size: 0.9rem; }
+
+/* ---------- Domain page: backups, switch menu, folded cards ---------- */
+.menu { position: relative; }
+.menu > summary { margin: 0; }
+.menu > summary.menu--primary { background: var(--yellow); color: #1c1b1b; }
+.menu__list { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; min-width: 100%; list-style: none; margin: 0; padding: 6px;
+  display: grid; gap: 6px; background: var(--card); border: 2px solid var(--border); box-shadow: var(--shadow); }
+.menu__list .btn { width: 100%; justify-content: flex-start; white-space: nowrap; }
+
+.backups { list-style: none; margin: 0; padding: 0; }
+.backup { padding: 14px 16px; display: grid; gap: 10px; scroll-margin-top: 16px; }
+.backup + .backup { border-top: 2px solid var(--line); }
+.backup__row { display: grid; gap: 10px 20px; align-items: center; }
+@media (min-width: 1000px) { .backup__row { grid-template-columns: minmax(170px, auto) 1fr auto; } }
+.backup__name { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 1.05rem; }
+.backup__n { display: inline-grid; place-items: center; width: 26px; height: 26px; border: 2px solid var(--border); font-weight: 700; font-size: 0.85rem; }
+.backup__facts { margin: 0; display: grid; gap: 6px 20px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+@media (min-width: 1000px) { .backup__facts { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.2fr); } }
+.backup__target { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.backup__facts dt { font-size: 0.75rem; color: var(--muted); font-weight: 600; }
+.backup__facts dd { margin: 0; font-size: 0.85rem; overflow-wrap: anywhere; }
+.backup__actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin: 0; }
+.backup__more > summary { min-height: 32px; padding: 4px 10px; font-size: 0.8rem; }
+
+.checks--strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.checks--strip li + li { border-top: 0; }
+@media (min-width: 600px) { .checks--strip li + li { border-left: 1px solid var(--line); } }
+@media (max-width: 599px) { .checks--strip li + li { border-top: 1px solid var(--line); } }
+
+.targets { font-size: 0.8rem; }
+.targets__line { display: block; white-space: nowrap; }
+.targets-edit > summary { margin-top: 0; }
+.targets-edit__grid { display: grid; gap: 12px 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin-top: 10px; }
+
+/* A card that folds: its head is the summary */
+.fold > summary.card__head { display: flex; width: 100%; margin: 0; border: 0; box-shadow: none; min-height: 0; }
+.fold:not([open]) > summary.card__head { border-bottom: 0; }
+.fold > summary.card__head h2 { flex: 1; }
+.fold[open] > summary.card__head { margin-bottom: 0; border-bottom: 2px solid var(--border); }

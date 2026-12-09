@@ -280,7 +280,7 @@ async def ajustes_notificaciones(request: Request):
     return _settings_page(request, "notificaciones", "ajustes_notificaciones.html",
                           fields={f.name: f for f in s.secrets.all_status()}, beat=s.last_beat,
                           beat_failures=[tr(x) for x in failures], beat_notes=[tr(x) for x in notes],
-                          notify_lang=i18n.notify_lang(), plans=_plans(s),
+                          notify_lang=i18n.notify_lang(),
                           weekly_summary=bool(s.events.get_setting("weekly_summary")))
 
 
@@ -391,16 +391,28 @@ def _plans(s) -> dict[str, dict]:
     return out
 
 
-@router.post("/ajustes/notificaciones/cuota")
+# ---- 2. Planes y consumo
+
+@router.get("/ajustes/planes", response_class=HTMLResponse)
+async def ajustes_planes(request: Request):
+    s = _state(request)
+    accounts = {key: [u for u in s.usage.values() if u.provider == key] for key in usage_mod.PUBLISHED}
+    return _settings_page(request, "planes", "ajustes_planes.html", plans=_plans(s), accounts=accounts,
+                          has_creds={key: bool(s.creds.list(key)) for key in usage_mod.PUBLISHED})
+
+
+@router.post("/ajustes/planes/cuota")
+@router.post("/ajustes/notificaciones/cuota")  # before the plans tab
 @router.post("/ajustes/operacion/cuota")  # before 0.3.1
 async def cuota_guardar(request: Request, cdn: str = Form("gcore"), plan: int = Form(1),
                         quota_gb: int | None = Form(None), requests_m: int | None = Form(None),
                         tls_domains: int | None = Form(None), gcore_quota_gb: int | None = Form(None)):
     s = _state(request)
     provider = cdn
-    url = request.url_for("ajustes_notificaciones")
+    url = request.url_for("ajustes_planes")
     if provider not in usage_mod.PUBLISHED or plan not in (0, 1):
-        return _card(url, "cuota", error=tr("Invalid option"))
+        return _card(url, "planes", error=tr("Invalid option"))
+    card = f"plan-{provider}"
     if gcore_quota_gb is not None:  # the form before plans: only Gcore's traffic
         quota_gb = gcore_quota_gb
     values = {"plan": plan, "quota_gb": quota_gb, "requests_m": requests_m,
@@ -410,7 +422,7 @@ async def cuota_guardar(request: Request, cdn: str = Form("gcore"), plan: int = 
             if value is not None:
                 s.events.set_setting(f"{provider}_{name}", value)
     except ValueError as exc:
-        return _card(url, "cuota", error=tr("Quota: {error}", error=exc))
+        return _card(url, card, error=tr("Quota: {error}", error=exc))
     a = usage_mod.allowance(s.events, provider)
     cdn = backups.label(provider)
     s.events.add(actor=_actor(request), kind="config",
@@ -418,7 +430,7 @@ async def cuota_guardar(request: Request, cdn: str = Form("gcore"), plan: int = 
                  + (" (" + tn("custom") + ")" if a.custom else ""))
     if os.environ.get("MULTICDN_OFFLINE") != "1":
         spawn(refresh_usage(s))
-    return _card(url, "cuota", ok=tr("{cdn} plan saved: {gb} GB per month", cdn=cdn, gb=a.traffic_gb))
+    return _card(url, card, ok=tr("{cdn} plan saved: {gb} GB per month", cdn=cdn, gb=a.traffic_gb))
 
 
 def _field_card(name: str) -> str:

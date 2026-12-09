@@ -87,10 +87,10 @@ def test_dsn_is_read_from_the_database_at_import_time(tmp_path, monkeypatch, cap
 
 # ---------------------------------------------------------------- tabs, messages, confirmations
 
-def test_six_tabs_in_setup_order_and_old_urls(client):
+def test_tabs_in_setup_order_and_old_urls(client):
     page = client.get("/ajustes/cuentas").text
     tabs = re.findall(r'<li><a href="/ajustes/(\w+)"', page.split('class="tabs"')[1].split("</nav>")[0])
-    assert tabs == ["cuentas", "servidores", "notificaciones", "cambio", "sistema", "cuenta"]
+    assert tabs == ["cuentas", "planes", "servidores", "notificaciones", "cambio", "sistema", "cuenta"]
     assert "Ajustes · Cuentas de proveedor" in page
     r = client.get("/ajustes/operacion", follow_redirects=False)
     assert r.status_code == 301 and r.headers["location"].endswith("/ajustes/cambio")
@@ -99,7 +99,7 @@ def test_six_tabs_in_setup_order_and_old_urls(client):
     r = client.post("/ajustes/operacion/retencion", data={"events_max_days": "90", "events_max_rows": "5000"},
                     follow_redirects=False)
     assert "/ajustes/sistema?" in r.headers["location"]
-    for url in ("/ajustes/servidores", "/ajustes/notificaciones", "/ajustes/cambio", "/ajustes/sistema", "/ajustes/cuenta"):
+    for url in ("/ajustes/planes", "/ajustes/servidores", "/ajustes/notificaciones", "/ajustes/cambio", "/ajustes/sistema", "/ajustes/cuenta"):
         assert client.get(url).status_code == 200
         main = client.get(url).text.split('id="contenido"')[1].split('</main>')[0]
         assert 'style="margin' not in main, url

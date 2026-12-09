@@ -52,17 +52,21 @@
       {% if d.status != 'cloudflare' and d.status != 'unknown' %}
       <button class="btn{{ ' btn--primary' if on_backup else '' }}" type="button" data-open="volver">{{ m.icon('refresh') }}{{ _('Return to Cloudflare…') }}</button>
       {% endif %}
-      {% for key in d.switch_targets %}
-      {% if d.status == key %}
-      <button class="btn" type="button" aria-disabled="true" aria-describedby="ya-en-{{ key }}">{{ m.icon('switch') }}{{ _('Switch to {cdn}…', cdn=cdn_label(key)) }}</button>
-      <p id="ya-en-{{ key }}" class="muted" style="margin:0;align-self:center">{{ _('Already served by {cdn}.', cdn=cdn_label(key)) }}</p>
-      {% else %}
-      <button class="btn{{ ' btn--primary' if loop.first and not on_backup else '' }}" type="button" data-open="confirmar-{{ key }}">{{ m.icon('switch') }}{{ _('Switch to {cdn}…', cdn=cdn_label(key)) }}</button>
-      {% endif %}
-      {% else %}
+      {% set others = d.switch_targets|reject('equalto', d.status)|list %}
+      {% if others|length == 1 %}
+      <button class="btn{{ ' btn--primary' if not on_backup else '' }}" type="button" data-open="confirmar-{{ others[0] }}">{{ m.icon('switch') }}{{ _('Switch to {cdn}…', cdn=cdn_label(others[0])) }}</button>
+      {% elif others %}
+      <details class="menu">
+        <summary class="{{ 'menu--primary' if not on_backup else '' }}">{{ m.icon('switch') }}{{ _('Switch CDN…') }}</summary>
+        <ul class="menu__list">
+          {% for key in others %}<li><button class="btn" type="button" data-open="confirmar-{{ key }}">{{ _('Switch to {cdn}…', cdn=cdn_label(key)) }}{% if loop.first %} <span class="muted">· {{ _('first option') }}</span>{% endif %}</button></li>{% endfor %}
+        </ul>
+      </details>
+      {% elif not d.switch_targets %}
       <button class="btn" type="button" aria-disabled="true" aria-describedby="respaldo-pendiente">{{ m.icon('switch') }}{{ _('Switch to a backup CDN…') }}</button>
       <p id="respaldo-pendiente" class="muted" style="margin:0;align-self:center">{{ _('Prepare it on a backup CDN below, or enter the target of each hostname in the table, to enable the switch.') }}</p>
-      {% endfor %}
+      {% endif %}
+      {% if on_backup %}<p class="muted" style="margin:0;align-self:center">{{ _('Already served by {cdn}.', cdn=cdn_label(d.status)) }}</p>{% endif %}
     </div>
   </div>
 </section>
@@ -70,58 +74,78 @@
 {% import "_status_widgets.html" as widgets %}{{ widgets.domain_timeline(tl, dry_run) }}
 
 {% set origin_ok = (cfg.hostnames and inventory_servers[cfg.hostnames[0].server]) %}
-{% for b in backup_cards %}
-{% set mine = job and job.provider == b.key %}
-<section class="card" aria-labelledby="{{ b.key }}-titulo" id="{{ b.key }}">
+<section class="card" aria-labelledby="respaldo-titulo" id="respaldo">
   <div class="card__head">
-    <h2 id="{{ b.key }}-titulo">{{ m.icon('cloud') }} {{ _('{cdn} backup', cdn=b.label) }}</h2>
-    <span>{% if b.auto %}<span class="pill pill--neutral">{{ _('Automatic: option {n}', n=b.position) }}</span> {% endif %}{% if b.prepared %}<span class="pill pill--free">{{ _('Prepared') }}</span>{% else %}<span class="pill pill--nodata">{{ _('Not prepared') }}</span>{% endif %}</span>
+    <h2 id="respaldo-titulo">{{ m.icon('cloud') }} {{ _('Backup CDNs') }}</h2>
+    <span class="mono muted">{{ _('in the order they are tried') }}</span>
   </div>
-  <div class="card__body stack-gap">
-    <ul class="checks">
-      <li><span>{{ _('{cdn} credential assigned', cdn=b.label) }}</span><span class="pill {{ 'pill--free' if b.entry and b.entry.credential else 'pill--blocked' }}">{{ _('Yes') if b.entry and b.entry.credential else _('Missing') }}</span></li>
-      <li><span>{{ _('Cloudflare credential (for the DNS-01 certificate)') }}</span><span class="pill {{ 'pill--free' if cfg.cloudflare_credential else 'pill--blocked' }}">{{ _('Yes') if cfg.cloudflare_credential else _('Missing') }}</span></li>
-      <li><span>{{ _('Server origin IP') }}</span><span class="pill {{ 'pill--free' if origin_ok else 'pill--blocked' }}">{{ _('Registered') if origin_ok else _('Missing') }}</span></li>
-    </ul>
-    {% if b.prepared %}
-    <dl class="kv">
-      <div><dt>{{ _('CDN resource') }}</dt><dd class="mono">{{ b.entry.resource_id }}</dd></div>
-      <div><dt>{{ _('DNS target') }}</dt><dd class="mono">{{ b.target or '—' }}</dd></div>
-      <div><dt>{{ _('Certificate') }}</dt><dd>{{ _m('valid until {date}', date=b.cert_until|day) if b.cert_until else '—' }}</dd></div>
-      <div><dt>{{ _('Automatic renewal') }}</dt><dd>{{ _m('from {date} (30 days before expiry)', date=b.renew_from|day) if b.renew_from else '—' }}</dd></div>
-      <div><dt>{{ _('Last readiness check') }}</dt><dd>{% if b.ready_check %}{{ b.ready_check[0]|when }} · {% if b.ready_check[1] %}<span class="pill pill--blocked">{{ _('Failing') }}</span> {{ b.ready_check[1] }}{% else %}<span class="pill pill--free">{{ _('Ready') }}</span>{% endif %}{% else %}{{ _('every 6 h while it is on Cloudflare') }}{% endif %}</dd></div>
-    </dl>
-    {% endif %}
-    <p class="help" style="margin:0">{{ m.icon('info') }} {{ _m("Creates or updates on {cdn} the origin, the certificate (Let's Encrypt via DNS-01 on Cloudflare) and the CDN resource. <strong>It does not change the public DNS</strong>: the domain stays on Cloudflare until you switch.", cdn=b.label) }}</p>
-    {% if b.key == 'fastly' %}<p class="help" style="margin:0">{{ m.icon('info') }} {{ _m("Before the first preparation, add Fastly to the origin firewall (<code>INCLUDE_FASTLY=1</code>) and regenerate the Caddy file with its secret (<code>origin-secrets --caddy</code>): until then the origin rejects Fastly. WebSockets do not go through Fastly.") }}</p>{% endif %}
-    <form method="post" action="/dominios/{{ d.name }}/respaldo/{{ b.key }}/preparar" class="actions-end">{{ csrf_field() }}
-      {% if b.prepared %}<button class="btn" type="submit" formaction="/dominios/{{ d.name }}/respaldo/{{ b.key }}/comprobar" title="{{ _('Checks that {cdn} would serve it now, without changing DNS', cdn=b.label) }}">{{ m.icon('check') }}{{ _('Check {cdn} now', cdn=b.label) }}</button>{% endif %}
-      <button class="btn btn--primary" type="submit" {% if job and not job.done %}disabled{% endif %}>
-        {% if mine and not job.done %}{{ m.icon('clock') }}{{ _('Preparing…') }}{% else %}{{ m.icon('refresh' if b.prepared else 'wrench') }}{{ _('Update on {cdn}', cdn=b.label) if b.prepared else _('Prepare on {cdn}', cdn=b.label) }}{% endif %}
-      </button>
-    </form>
-    {% if mine %}
-    <div class="joblog" role="log" aria-live="polite" aria-label="{{ _('Progress of the {cdn} preparation', cdn=b.label) }}" {% if not job.done %}data-running{% endif %}>
-      <ol>
-        {% for level, text in job.lines %}<li class="joblog__{{ level }}"><span class="visually-hidden">{{ {'error': _('Error: '), 'warn': _('Warning: '), 'ok': _('OK: ')}.get(level, '') }}</span>{{ text }}</li>{% endfor %}
-        {% if not job.done %}<li class="joblog__info">{{ _('In progress…') }}</li>{% endif %}
-      </ol>
-    </div>
-    {% endif %}
-  </div>
+  <ol class="backups">
+    {% for b in backup_cards %}
+    {% set mine = job and job.provider == b.key %}
+    <li class="backup" id="{{ b.key }}">
+      <div class="backup__row">
+        <p class="backup__name"><span class="backup__n mono" aria-hidden="true">{{ b.position }}</span><span class="key key--{{ b.key }}" aria-hidden="true"></span><strong>{{ b.label }}</strong>
+          {% if b.prepared %}<span class="pill pill--free">{{ _('Prepared') }}</span>{% else %}<span class="pill pill--nodata">{{ _('Not prepared') }}</span>{% endif %}
+          {% if b.auto %}<span class="visually-hidden">{{ _('Automatic: option {n}', n=b.position) }}</span>{% endif %}</p>
+        {% if b.prepared %}
+        <dl class="backup__facts">
+          <div><dt>{{ _('DNS target') }}</dt><dd class="mono backup__target" title="{{ b.target or '' }}">{{ b.target or '—' }}</dd></div>
+          <div><dt>{{ _('Certificate') }}</dt><dd>{{ _m('valid until {date}', date=b.cert_until|day) if b.cert_until else '—' }}</dd></div>
+          <div><dt>{{ _('Last readiness check') }}</dt><dd>{% if b.ready_check %}{{ b.ready_check[0]|when }} · {% if b.ready_check[1] %}<span class="pill pill--blocked">{{ _('Failing') }}</span>{% else %}<span class="pill pill--free">{{ _('Ready') }}</span>{% endif %}{% else %}{{ _('every 6 h while it is on Cloudflare') }}{% endif %}</dd></div>
+        </dl>
+        {% else %}
+        <p class="help flush backup__facts">{{ _('Creates the origin, the certificate and the resource on {cdn}, without changing the public DNS.', cdn=b.label) }}</p>
+        {% endif %}
+        <form method="post" action="/dominios/{{ d.name }}/respaldo/{{ b.key }}/preparar" class="backup__actions">{{ csrf_field() }}
+          {% if b.prepared %}<button class="btn btn--sm" type="submit" formaction="/dominios/{{ d.name }}/respaldo/{{ b.key }}/comprobar" title="{{ _('Checks that {cdn} would serve it now, without changing DNS', cdn=b.label) }}">{{ m.icon('check') }}{{ _('Check') }}<span class="visually-hidden"> {{ b.label }}</span></button>{% endif %}
+          <button class="btn btn--sm{{ '' if b.prepared else ' btn--primary' }}" type="submit" {% if job and not job.done %}disabled{% endif %}>
+            {% if mine and not job.done %}{{ m.icon('clock') }}{{ _('Preparing…') }}{% else %}{{ m.icon('refresh' if b.prepared else 'wrench') }}{{ _('Update on {cdn}', cdn=b.label) if b.prepared else _('Prepare on {cdn}', cdn=b.label) }}{% endif %}
+          </button>
+        </form>
+      </div>
+      {% if b.prepared and b.ready_check and b.ready_check[1] %}<p class="notice notice--error flush">{{ m.icon('alert') }} {{ b.ready_check[1] }}</p>{% endif %}
+      <details class="backup__more"{% if not b.prepared %} open{% endif %}>
+        <summary>{{ _('Details') }}<span class="visually-hidden"> {{ _('of {cdn}', cdn=b.label) }}</span></summary>
+        <div class="stack-gap">
+          <ul class="checks">
+            <li><span>{{ _('{cdn} credential assigned', cdn=b.label) }}</span><span class="pill {{ 'pill--free' if b.entry and b.entry.credential else 'pill--blocked' }}">{{ _('Yes') if b.entry and b.entry.credential else _('Missing') }}</span></li>
+            <li><span>{{ _('Cloudflare credential (for the DNS-01 certificate)') }}</span><span class="pill {{ 'pill--free' if cfg.cloudflare_credential else 'pill--blocked' }}">{{ _('Yes') if cfg.cloudflare_credential else _('Missing') }}</span></li>
+            <li><span>{{ _('Server origin IP') }}</span><span class="pill {{ 'pill--free' if origin_ok else 'pill--blocked' }}">{{ _('Registered') if origin_ok else _('Missing') }}</span></li>
+          </ul>
+          {% if b.prepared %}
+          <dl class="kv">
+            <div><dt>{{ _('CDN resource') }}</dt><dd class="mono">{{ b.entry.resource_id }}</dd></div>
+            <div><dt>{{ _('Automatic renewal') }}</dt><dd>{{ _m('from {date} (30 days before expiry)', date=b.renew_from|day) if b.renew_from else '—' }}</dd></div>
+          </dl>
+          {% endif %}
+          <p class="help flush">{{ m.icon('info') }} {{ _m("Creates or updates on {cdn} the origin, the certificate (Let's Encrypt via DNS-01 on Cloudflare) and the CDN resource. <strong>It does not change the public DNS</strong>: the domain stays on Cloudflare until you switch.", cdn=b.label) }}</p>
+          {% if b.key == 'fastly' %}<p class="help flush">{{ m.icon('info') }} {{ _m("Before the first preparation, add Fastly to the origin firewall (<code>INCLUDE_FASTLY=1</code>) and regenerate the Caddy file with its secret (<code>origin-secrets --caddy</code>): until then the origin rejects Fastly. WebSockets do not go through Fastly.") }}</p>{% endif %}
+        </div>
+      </details>
+      {% if mine %}
+      <div class="joblog" role="log" aria-live="polite" aria-label="{{ _('Progress of the {cdn} preparation', cdn=b.label) }}" {% if not job.done %}data-running{% endif %}>
+        <ol>
+          {% for level, text in job.lines %}<li class="joblog__{{ level }}"><span class="visually-hidden">{{ {'error': _('Error: '), 'warn': _('Warning: '), 'ok': _('OK: ')}.get(level, '') }}</span>{{ text }}</li>{% endfor %}
+          {% if not job.done %}<li class="joblog__info">{{ _('In progress…') }}</li>{% endif %}
+        </ol>
+      </div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
 </section>
-{% endfor %}
 
 <section class="card" aria-labelledby="cabecera-titulo" id="cabecera">
   <div class="card__head"><h2 id="cabecera-titulo">{{ m.icon('lock') }} {{ _('Secret header to the origin') }}</h2></div>
   <div class="card__body stack-gap">
     <p class="help" style="margin:0">{{ m.icon('info') }} {{ _m('Each CDN adds <code>X-Origin-Auth</code> with its own secret to the requests that reach the server. When all of them are up to date, Caddy can reject everything that does not carry it (see <code>deploy/README.md</code>): that way not even another account on the same CDN can reach your origin.') }}</p>
-    <ul class="checks">
-      <li><span>{{ _('Cloudflare (zone transform rule)') }}</span><span class="pill pill--{{ origin_header.cloudflare[0] }}">{{ origin_header.cloudflare[1] }}</span></li>
+    <ul class="checks checks--strip">
+      <li><span>Cloudflare</span><span class="pill pill--{{ origin_header.cloudflare[0] }}">{{ origin_header.cloudflare[1] }}</span></li>
       {% for b in backup_cards %}
-      <li><span>{{ _('{cdn} (CDN resource header; applied with “{action}”)', cdn=b.label, action=_('Update on {cdn}', cdn=b.label) if b.prepared else _('Prepare on {cdn}', cdn=b.label)) }}</span><span class="pill pill--{{ origin_header[b.key][0] }}">{{ origin_header[b.key][1] }}</span></li>
+      <li><span>{{ b.label }}</span><span class="pill pill--{{ origin_header[b.key][0] }}">{{ origin_header[b.key][1] }}</span></li>
       {% endfor %}
     </ul>
+    <p class="help flush">{{ _('Cloudflare gets it with a zone transform rule (the button below); each backup CDN when it is prepared or updated.') }}</p>
     <form method="post" action="/dominios/{{ d.name }}/origen/cloudflare" class="actions-end">{{ csrf_field() }}
       <button class="btn {{ 'btn--primary' if origin_header.cloudflare[0] != 'free' else '' }}" type="submit" {% if not cfg.cloudflare_credential %}disabled{% endif %}>{{ m.icon('shield') }}{{ _('Apply on Cloudflare') }}</button>
     </form>
@@ -171,7 +195,7 @@
     <div class="table-wrap" role="region" tabindex="0" aria-label="{{ _('Hostnames table, scrollable') }}">
       <table class="stack">
         <caption class="visually-hidden">{{ _('Hostnames of the domain, their public DNS and their backup configuration') }}</caption>
-        <thead><tr><th scope="col">Hostname</th><th scope="col">{{ _('Served by') }}</th><th scope="col">{{ _('Public DNS') }}</th><th scope="col">{{ _('Server') }}</th>{% for key, b in BACKUPS.items() %}<th scope="col">{{ _('{cdn} target', cdn=b.label) }}</th>{% endfor %}<th scope="col">{{ _('Switch') }}</th><th scope="col"><span class="visually-hidden">{{ _('Actions') }}</span></th></tr></thead>
+        <thead><tr><th scope="col">Hostname</th><th scope="col">{{ _('Served by') }}</th><th scope="col">{{ _('Public DNS') }}</th><th scope="col">{{ _('Server') }}</th><th scope="col">{{ _('Backup targets') }}</th><th scope="col">{{ _('Switch') }}</th><th scope="col"><span class="visually-hidden">{{ _('Actions') }}</span></th></tr></thead>
         <tbody>
           {% for h in d.hosts %}
           {% set c = cfg.hostnames[loop.index0] %}
@@ -185,13 +209,10 @@
                 {% for sid in servers %}<option value="{{ sid }}" {% if sid == c.server %}selected{% endif %}>{{ sid }}</option>{% endfor %}
               </select>
             </td>
-            {% set row = loop.index %}
-            {% for key, b in BACKUPS.items() %}
-            <td data-label="{{ _('{cdn} target', cdn=b.label) }}">
-              <label class="visually-hidden" for="{{ key }}-{{ row }}">{{ _('{cdn} target for {host}', cdn=b.label, host=h.name) }}</label>
-              <input id="{{ key }}-{{ row }}" type="text" name="target:{{ key }}:{{ h.name }}" value="{{ c.targets.get(key, '') }}" placeholder="{{ {'gcore': 'cl-xxxx.gcorecdn.com', 'fastly': 'x.sni.global.fastly.net'}.get(key, '') }}" autocomplete="off" spellcheck="false">
+            <td data-label="{{ _('Backup targets') }}" class="targets">
+              {% for key, b in BACKUPS.items() %}{% if c.targets.get(key) %}<span class="targets__line"><span class="muted">{{ b.label }}</span> <span class="mono">{{ c.targets.get(key) }}</span></span>{% endif %}{% endfor %}
+              {% if not c.targets.values()|select|list %}<span class="muted">—</span>{% endif %}
             </td>
-            {% endfor %}
             <td data-label="{{ _('Switch') }}">
               <input id="fo-{{ loop.index }}" type="checkbox" name="failover:{{ h.name }}" value="1" {% if c.failover %}checked{% endif %} aria-describedby="fo-help">
               <label class="inline" for="fo-{{ loop.index }}">{{ _('Yes') }}<span class="visually-hidden">{{ _(', switch {host} to a backup CDN', host=h.name) }}</span></label>
@@ -204,6 +225,21 @@
           {% endfor %}
         </tbody>
       </table>
+    </div>
+    <div class="card__body">
+      <details class="targets-edit">
+        <summary>{{ _('Edit the backup targets by hand') }}</summary>
+        <p class="help flush">{{ _('Preparing the domain on a backup CDN fills them in. Edit them only for a resource created outside the panel.') }}</p>
+        <div class="targets-edit__grid">
+          {% for h in d.hosts %}{% set c = cfg.hostnames[loop.index0] %}{% set row = loop.index %}
+          {% for key, b in BACKUPS.items() %}
+          <div>
+            <label for="{{ key }}-{{ row }}">{{ _('{cdn} target for {host}', cdn=b.label, host=h.name) }}</label>
+            <input id="{{ key }}-{{ row }}" type="text" name="target:{{ key }}:{{ h.name }}" value="{{ c.targets.get(key, '') }}" placeholder="{{ {'gcore': 'cl-xxxx.gcorecdn.com', 'fastly': 'x.sni.global.fastly.net'}.get(key, '') }}" autocomplete="off" spellcheck="false">
+          </div>
+          {% endfor %}{% endfor %}
+        </div>
+      </details>
     </div>
     <div class="card__body form-grid">
       <div>
@@ -227,8 +263,8 @@
   {% endfor %}
 </section>
 
-<section class="card" aria-labelledby="config">
-  <div class="card__head"><h2 id="config">{{ m.icon('gear') }} {{ _('Configuration') }}</h2></div>
+<details class="card fold" id="config-fold"{% if not cfg.cloudflare_credential %} open{% endif %}>
+  <summary class="card__head"><h2 id="config">{{ m.icon('gear') }} {{ _('Configuration') }}</h2></summary>
   <form class="card__body form-grid" method="post" action="/dominios/{{ d.name }}/configuracion">{{ csrf_field() }}
     <div>
       <label for="priority">{{ _('Priority') }}</label>
@@ -267,13 +303,14 @@
     </div>
     <div class="form-actions"><button class="btn btn--primary" type="submit">{{ _('Save configuration') }}</button></div>
   </form>
-</section>
+</details>
 
-<section class="card" aria-labelledby="historial-dominio">
-  <div class="card__head"><h2 id="historial-dominio">{{ m.icon('history') }} {{ _('Domain history') }}</h2><a class="btn" href="/historial?dominio={{ d.name }}">{{ _('View all') }}</a></div>
+<details class="card fold">
+  <summary class="card__head"><h2 id="historial-dominio">{{ m.icon('history') }} {{ _('Domain history') }}</h2></summary>
   {% if events %}<ul class="timeline">{% for e in events %}{{ m.event_row(e, show_domain=false) }}{% endfor %}</ul>
   {% else %}<p class="card__body muted" style="margin:0">{{ _('No events for this domain.') }}</p>{% endif %}
-</section>
+  <div class="card__foot actions-end"><a class="btn" href="/historial?dominio={{ d.name }}">{{ _('View all') }}</a></div>
+</details>
 
 <section class="card" aria-labelledby="eliminar">
   <div class="card__head"><h2 id="eliminar">{{ m.icon('trash') }} {{ _('Delete domain') }}</h2></div>

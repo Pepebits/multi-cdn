@@ -45,7 +45,7 @@ time.
 - 🐞 **Optional error reporting** to Sentry or GlitchTip: off unless you set a DSN, and
   scrubbed of IPs, emails and tokens before anything is sent.
 - 📊 **Statistics**: blocks, switches, how long each block left a domain unprotected, DNS
-  propagation times and Gcore traffic against its free quota.
+  propagation times and the traffic of each backup CDN; its usage against the plan in Settings.
 - ♿ **Accessible and phone-ready**: checked in a real browser at desktop and phone size, with an
   automatic accessibility scan of every page.
 - 🌍 **English and Spanish**: the panel follows your browser; switch in the footer.

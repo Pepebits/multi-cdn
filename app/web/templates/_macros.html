@@ -100,11 +100,11 @@
 </li>
 {%- endmacro %}
 
-{# Settings tabs, in setup order. The labels match main.SETTINGS_TABS. #}
+{# Settings tabs, in setup order (plans right after the accounts they apply to). The labels match main.SETTINGS_TABS. #}
 {% macro settings_tabs(tab) -%}
 <nav class="tabs" aria-label="{{ _('Settings sections') }}">
   <ul>
-    {% for key, label in [('cuentas', _('Provider accounts')), ('servidores', _('Servers')), ('notificaciones', _('Notifications')), ('cambio', _('Automatic switching')), ('sistema', _('System')), ('cuenta', _('My account'))] %}
+    {% for key, label in [('cuentas', _('Provider accounts')), ('planes', _('Plans and usage')), ('servidores', _('Servers')), ('notificaciones', _('Notifications')), ('cambio', _('Automatic switching')), ('sistema', _('System')), ('cuenta', _('My account'))] %}
     <li><a href="/ajustes/{{ key }}" {% if tab == key %}aria-current="page"{% endif %}>{{ label }}</a></li>
     {% endfor %}
   </ul>
@@ -255,3 +255,28 @@
 <div class="with-reveal"><input id="{{ id }}" type="password" name="{{ name }}" autocomplete="{{ autocomplete }}" {{ attrs }}><button class="btn" type="button" data-reveal="{{ id }}" aria-controls="{{ id }}" data-show="{{ _('Show') }}" data-hide="{{ _('Hide') }}" hidden>{{ _("Show") }}</button></div>
 {%- endmacro %}
 
+
+
+{# One usage figure of a backup CDN account: label, "used / included", a bar. Teal below 70 %,
+   yellow up to the plan, red past it. #}
+{% macro usage_meter(label, figure, percent, note=none) -%}
+{%- set tone = 'over' if percent > 100 else ('near' if percent >= 70 else 'ok') -%}
+<div class="umeter umeter--{{ tone }}">
+  <div class="umeter__head"><span>{{ label }}{% if note %}<span class="help umeter__note">{{ note }}</span>{% endif %}</span><span class="mono umeter__fig">{{ figure }}</span></div>
+  <div class="meter" role="img" aria-label="{{ label }}: {{ figure }}"><span style="width:{{ [percent, 100]|min }}%"></span></div>
+</div>
+{%- endmacro %}
+
+{# An account's usage this month, as in Settings → Plans and usage and the overview. #}
+{% macro usage_meters(u) -%}
+{{ usage_meter(_('Traffic'), _('{used} / {quota} GB', used=u.total|bytes, quota=u.quota_gb), u.percent) }}
+{%- if u.requests is not none and u.allowance.requests %}
+{{ usage_meter(_('Requests'), (u.requests|count) ~ ' / ' ~ (u.allowance.requests|count), u.requests_percent) }}
+{%- endif %}
+{%- if u.tls_domains is not none and u.allowance.tls_domains is not none %}
+{{ usage_meter(_('TLS domains'), u.tls_domains ~ ' / ' ~ u.allowance.tls_domains, 100 * u.tls_domains / u.allowance.tls_domains if u.allowance.tls_domains else (100 if u.tls_domains else 0), _('charged with or without traffic')) }}
+{%- endif %}
+{%- if u.max_resources %}
+{{ usage_meter(_('CDN resources'), u.resources ~ ' / ' ~ u.max_resources, 100 * u.resources / u.max_resources) }}
+{%- endif %}
+{%- endmacro %}

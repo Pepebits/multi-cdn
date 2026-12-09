@@ -7,7 +7,7 @@ from playwright.sync_api import expect
 
 from .conftest import DESKTOP, PASSWORD, PHONE
 
-PAGES = ["/", "/dominios", "/dominios/example.com", "/historial", "/estadisticas", "/ajustes/cuentas",
+PAGES = ["/", "/dominios", "/ajustes/planes", "/dominios/example.com", "/historial", "/estadisticas", "/ajustes/cuentas",
          "/ajustes/servidores", "/ajustes/notificaciones", "/ajustes/cambio", "/ajustes/sistema", "/ajustes/cuenta"]
 
 

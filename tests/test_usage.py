@@ -53,7 +53,10 @@ def test_resource_limit_alert_and_panel(client, monkeypatch):
     assert any("28 de 30 recursos" in a for a in alerts(state))
     page = client.get("/ajustes/cuentas").text
     assert "6,9 MB de 1000 GB" in page and "recursos CDN 28 de 30" in page
-    assert "28/30 recursos" in client.get("/").text
+    home = client.get("/").text
+    assert "CDN de respaldo · este mes" in home and "28 / 30" in home
+    plans = client.get("/ajustes/planes").text
+    assert "Recursos CDN" in plans and "28 / 30" in plans and "Dentro del plan" in plans
     r = client.post("/ajustes/operacion/cuota", data={"gcore_quota_gb": "500"}, follow_redirects=True)
     assert "Plan de Gcore guardado: 500 GB" in r.text and state.events.get_setting("gcore_quota_gb") == 500
     assert gcore_usage.allowance(state.events, "gcore").custom
@@ -79,14 +82,17 @@ def test_fastly_alerts_on_traffic_requests_and_tls_domains_with_the_cost(client,
     fastly_usage(monkeypatch, 150, 1_500_000, 7)
     asyncio.run(gcore_usage.refresh_usage(state, NOW))
     got = alerts(state)
-    assert any("Tráfico de Fastly" in a and "al 150 %" in a and "$0.12 por GB" in a for a in got)
+    assert any("Tráfico de Fastly" in a and "al 150 %" in a and "$0,12 por GB" in a for a in got)
     assert any("Peticiones de Fastly" in a and "1,5 M de 1 M" in a for a in got)
-    assert any("7 dominios TLS, 5 incluidos" in a and "$20.00 al mes" in a for a in got)
+    assert any("7 dominios TLS, 5 incluidos" in a and "$20,00 al mes" in a for a in got)
     u = next(iter(state.usage.values()))
     assert u.extra_cost == 50 * 0.12 + 0.5 * 1.0 + 2 * 20.0  # 46.50
     page = client.get("/ajustes/cuentas").text
-    assert "Dominios TLS 7 de 5" in page and "$46.50" in page
-    assert "Tráfico de Fastly" in client.get("/").text
+    assert "Dominios TLS 7 de 5" in page and "$46,50" in page
+    home = client.get("/").text
+    assert "CDN de respaldo · este mes" in home and "~$46,50 de más este mes" in home
+    plans = client.get("/ajustes/planes").text
+    assert "Por encima del plan" in plans and "~$46,50" in plans and "7 / 5" in plans
     asyncio.run(gcore_usage.refresh_usage(state, NOW))
     assert len(alerts(state)) == len(got)  # nothing repeated
 
@@ -94,15 +100,16 @@ def test_fastly_alerts_on_traffic_requests_and_tls_domains_with_the_cost(client,
 def test_a_custom_plan_uses_its_allowance_and_no_estimate(client, monkeypatch):
     state = client.app.state.mc
     state.creds.add("fastly", "Fastly", "fa-token-123456")
-    r = client.post("/ajustes/notificaciones/cuota", data={"cdn": "fastly", "plan": "1", "quota_gb": "1000",
-                                                           "requests_m": "50", "tls_domains": "20"}, follow_redirects=True)
+    r = client.post("/ajustes/planes/cuota", data={"cdn": "fastly", "plan": "1", "quota_gb": "1000",
+                                                   "requests_m": "50", "tls_domains": "20"}, follow_redirects=True)
     assert "Plan de Fastly guardado: 1000 GB" in r.text
     fastly_usage(monkeypatch, 150, 1_500_000, 7)
     asyncio.run(gcore_usage.refresh_usage(state, NOW))
     u = next(iter(state.usage.values()))
     assert u.allowance.custom and u.percent == 15 and u.extra_cost is None and not alerts(state)
-    page = client.get("/ajustes/notificaciones").text
-    assert "Planes de los CDN de respaldo" in page and 'value="20"' in page
+    page = client.get("/ajustes/planes").text
+    assert 'id="plan-fastly"' in page and 'value="20"' in page and "Plan propio" in page
+    assert "Cargo estimado" not in page  # a custom plan has no estimate
 
 
 def test_a_changed_gcore_quota_from_before_plans_counts_as_custom(client):
@@ -126,7 +133,7 @@ def test_preparing_on_fastly_warns_about_paid_tls_domains(client, monkeypatch):
         return {"a.example.org", "b.example.org", "c.example.org", "d.example.org"}
     monkeypatch.setattr(fastly, "tls_hostnames", hosts)
     asyncio.run(backup_setup._warn_tls_domains(state, "fastly", "tok", ["example.com", "www.example.com"], Job()))
-    assert lines == [("warn", "Fastly tendrá 6 dominios TLS y el plan incluye 5 · cada uno de más cuesta unos $20.00 "
+    assert lines == [("warn", "Fastly tendrá 6 dominios TLS y el plan incluye 5 · cada uno de más cuesta unos $20,00 "
                               "al mes, tenga tráfico o no")]
     lines.clear()
     asyncio.run(backup_setup._warn_tls_domains(state, "fastly", "tok", ["a.example.org"], Job()))
@@ -137,3 +144,8 @@ def test_preparing_on_fastly_warns_about_paid_tls_domains(client, monkeypatch):
 def test_human_counts():
     assert gcore_usage.human_count(1000 * 1000**2) == "1.000 M" and gcore_usage.human_count(1_500_000) == "1,5 M"
     assert gcore_usage.human_count(25_300) == "25.300"
+
+
+def test_money_follows_the_language():
+    assert gcore_usage.money(1234.5, "$", "en") == "$1,234.50" and gcore_usage.money(1234.5, "$", "es") == "$1.234,50"
+    assert gcore_usage.money(0.01, "€", "es") == "0,01 €"
