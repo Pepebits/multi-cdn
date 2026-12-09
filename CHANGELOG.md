@@ -7,8 +7,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- **Fastly as a second backup CDN.** Each domain page has a card per backup CDN (Gcore and
-  Fastly) to prepare, update and check it, and a switch button for each one that is ready. On
+- **Fastly as a second backup CDN.** The domain page lists the backup CDNs in the order they are
+  tried, each with its target, certificate, check and actions (details folded), and one
+  "Switch CDN…" menu. On
   Fastly the panel creates a service per domain (HTTPS to the origin with its certificate
   checked, the secret `X-Origin-Auth` header, no caching unless the origin asks, HTTP → HTTPS)
   and uploads the same Let's Encrypt certificate it issues for Gcore; renewals replace it in
@@ -17,18 +18,22 @@ All notable changes to this project are documented here. The format follows
   on fails its check during a block, the engine switches to the next one and says why in the
   history. The 6-hourly readiness check, the 5-minute watch while serving, certificate renewal
   and expiry alerts cover every backup.
-- **Backup CDN plans.** Settings → Notifications has a plan per backup CDN: the published one
+- **Backup CDN plans.** A new tab, Settings → Plans and usage, has a card per backup CDN with
+  this month's usage (traffic, requests, TLS domains, resources) and its plan: the published one
   (Gcore pay as you go: 1 TB and 1,000 M requests a month; Fastly: 100 GB, 1 M requests and 5 TLS
   domains free) or a custom allowance. Neither CDN stops serving past it, both charge the card, so
   the panel alerts at 70/90/100 % of traffic and requests, when Fastly has more TLS domains than
   included (about $20 a month each, with or without traffic, also warned before preparing), and
-  estimates the month's extra charge on a published plan. Statistics show Fastly's traffic too.
+  estimates the month's extra charge on a published plan. The overview shows every backup CDN's
+  usage, and its figures no longer get cut. Statistics show Fastly's traffic too.
 
 ### Changed
 - The Caddy secrets file (`origin-secrets --caddy`) now also carries Fastly's secret: regenerate
   it before preparing a domain on Fastly, and set `INCLUDE_FASTLY=1` in the firewall.
 - Re-importing or adding a hostname no longer clears the backup target typed for it.
 - Deleting a domain can delete its resources on every backup CDN.
+- The domain page is shorter: backup targets are shown as text (edit them by hand in a folded
+  section), and Configuration and the domain history are folded.
 - The Gcore quota setting became Gcore's plan: a quota changed before counts as a custom plan.
 
 ## [0.4.1] - 2026-12-08

@@ -24,7 +24,6 @@
   "Certificate": "Certificado",
   "Choose a credential, a zone and the web records to watch. The zone ID, the record IDs and the credential the domain will use are saved.": "Elige una credencial, una zona y los registros web a vigilar. Se guardan el zone ID, los IDs de registro y la credencial que usará el dominio.",
   "Close": "Cerrar",
-  "Cloudflare (zone transform rule)": "Cloudflare (regla de transformación de la zona)",
   "Cloudflare credential": "Credencial de Cloudflare",
   "Cloudflare credential (for the DNS-01 certificate)": "Credencial de Cloudflare (para el certificado DNS-01)",
   "Cloudflare zone ID": "Zone ID de Cloudflare",

@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 
 import httpx
 
+from . import i18n
 from .i18n import N_, tn
 from .providers import backups
 
@@ -79,8 +80,12 @@ def allowance(events, provider: str) -> Allowance:
                      tls, None, True)
 
 
-def money(amount: float, currency: str) -> str:
-    text = f"{amount:,.2f}".replace(",", " ")
+def money(amount: float, currency: str, lang: str | None = None) -> str:
+    """An amount as people read it in that language: $1,234.50 / 1.234,50 $ is not what Fastly
+    writes, so only the separators change ($0,12 in Spanish, $0.12 in English)."""
+    text = f"{amount:,.2f}"
+    if (lang or i18n.ui_lang()) == "es":
+        text = text.replace(",", " ").replace(".", ",").replace(" ", ".")
     return f"{currency}{text}" if currency == "$" else f"{text} {currency}"
 
 
@@ -121,6 +126,10 @@ class Usage:
         if self.tls_domains is None or self.allowance.tls_domains is None:
             return 0
         return max(0, self.tls_domains - self.allowance.tls_domains)
+
+    @property
+    def over_plan(self) -> bool:
+        return self.percent > 100 or (self.requests_percent or 0) > 100 or self.tls_over > 0
 
     @property
     def extra_cost(self) -> float | None:
@@ -202,7 +211,7 @@ def _alert(state, u: Usage) -> None:
                      cdn=cdn, label=u.label, percent=f"{u.percent:.0f}", used=human(u.total), quota=u.quota_gb)
         if p:
             summary += " · " + tn("beyond it {cdn} charges about {price} per GB to the card on file", cdn=cdn,
-                                  price=money(p.per_gb, p.currency))
+                                  price=money(p.per_gb, p.currency, i18n.notify_lang()))
         state.events.add(actor="auto", kind="alert", summary=summary)
         state.events.set_value(key, f"{u.month}:{level}")
     rp = u.requests_percent
@@ -213,7 +222,7 @@ def _alert(state, u: Usage) -> None:
                      quota=human_count(u.allowance.requests or 0))
         if p:
             summary += " · " + tn("beyond it {cdn} charges about {price} per million", cdn=cdn,
-                                  price=money(p.per_million_requests, p.currency))
+                                  price=money(p.per_million_requests, p.currency, i18n.notify_lang()))
         state.events.add(actor="auto", kind="alert", summary=summary)
         state.events.set_value(rkey, f"{u.month}:{level}")
     tkey = f"{u.provider}_tls_alert:{u.credential_id}"
@@ -222,7 +231,7 @@ def _alert(state, u: Usage) -> None:
                      used=u.tls_domains, included=u.allowance.tls_domains)
         if p and p.per_tls_domain:
             summary += " · " + tn("each extra one costs about {price} a month, with or without traffic",
-                                  price=money(p.per_tls_domain, p.currency))
+                                  price=money(p.per_tls_domain, p.currency, i18n.notify_lang()))
         state.events.add(actor="auto", kind="alert", summary=summary)
         state.events.set_value(tkey, str(u.tls_domains))
     if u.max_resources and u.resources is not None and u.resources >= u.max_resources - 2:

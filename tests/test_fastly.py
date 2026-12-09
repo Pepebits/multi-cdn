@@ -399,11 +399,13 @@ def test_engine_stays_on_cloudflare_when_every_backup_fails(both):
     assert "Gcore: gcore broken" in err and "Fastly: fastly broken" in err
 
 
-def test_domain_page_shows_a_card_and_a_switch_per_backup(both, client):
+def test_domain_page_shows_a_row_and_a_switch_per_backup(both, client):
     page = client.get("/dominios/example.com").text
-    for key, label in (("gcore", "Gcore"), ("fastly", "Fastly")):
-        assert f'id="{key}"' in page and f"Respaldo {label}" in page
+    for key in ("gcore", "fastly"):
+        assert f'<li class="backup" id="{key}">' in page
         assert f'data-open="confirmar-{key}"' in page and f'action="/dominios/example.com/respaldo/{key}/preparar"' in page
+    assert page.count('<section class="card" aria-labelledby="respaldo-titulo"') == 1  # one card for all of them
+    assert "Cambiar de CDN…" in page  # one menu instead of a big button per CDN
     assert "Automático: opción 1" in page and "Automático: opción 2" in page
     assert "t.sni.global.fastly.net" in page and 'name="target:fastly:www.example.com"' in page
 

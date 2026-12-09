@@ -234,8 +234,9 @@ In **Settings → Notifications**:
   (period 5 min, grace 10 min) and paste its ping URL. The panel pings it every 5 minutes while
   everything runs; if the panel or the server goes down, healthchecks.io alerts you.
 
-The same tab sets the language of history entries and alerts, and the monthly Gcore quota
-the panel warns about.
+The same tab sets the language of history entries and alerts. **Settings → Plans and usage**
+shows each backup CDN account's usage this month against its plan (the published one or your
+own) and the estimated charge beyond it.
 
 In **Settings → Automatic switching** you can also:
 

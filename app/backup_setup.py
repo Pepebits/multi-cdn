@@ -232,7 +232,7 @@ async def _warn_tls_domains(state, provider: str, token: str, names: list[str], 
                   n=len(after), included=plan.tls_domains)
         if plan.prices and plan.prices.per_tls_domain:
             text += " · " + tr("each extra one costs about {price} a month, with or without traffic",
-                               price=usage.money(plan.prices.per_tls_domain, plan.prices.currency))
+                               price=usage.money(plan.prices.per_tls_domain, plan.prices.currency, notify_lang()))
         job.log(text, "warn")
 
 

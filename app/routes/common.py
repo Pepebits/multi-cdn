@@ -305,5 +305,5 @@ templates.env.filters["ua"] = ua_summary
 
 
 # Settings tabs, in setup order (_macros.settings_tabs); _settings_page needs them.
-SETTINGS_TABS = {"cuentas": N_("Provider accounts"), "servidores": N_("Servers"), "notificaciones": N_("Notifications"),
+SETTINGS_TABS = {"cuentas": N_("Provider accounts"), "planes": N_("Plans and usage"), "servidores": N_("Servers"), "notificaciones": N_("Notifications"),
                  "cambio": N_("Automatic switching"), "sistema": N_("System"), "cuenta": N_("My account")}

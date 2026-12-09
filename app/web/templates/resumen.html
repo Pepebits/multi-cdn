@@ -94,18 +94,13 @@
         <p class="stat__value">—</p><p class="stat__note">{{ _("Loading…") }}</p>
       {% endif %}
     </div>
+    {% if not usage %}
     <div class="card stat">
-      <p class="stat__label">{{ m.icon('cloud') }} {{ _("{cdn} traffic", cdn=cdn_label(usage[0].provider)) if usage and not usage[0].error else _("Backup CDNs") }}</p>
-      {% set u = usage[0] if usage else none %}
-      {% if u and not u.error %}
-        <p class="stat__value {% if u.percent >= 90 %}stat__value--danger{% endif %}">{{ '%.1f'|format(u.percent)|replace('.', ',') if ui_lang() == 'es' else '%.1f'|format(u.percent) }} %</p>
-        <div class="meter" role="img" aria-label="{{ _('{percent} % of the monthly quota', percent='%.1f'|format(u.percent)) }}"><span style="width:{{ [u.percent, 100]|min }}%"></span></div>
-        <p class="stat__note">{{ _("{used} of {quota} GB this month", used=u.total|bytes, quota=u.quota_gb) }}{% if u.max_resources %} · {{ _("{used}/{max} resources", used=u.resources, max=u.max_resources) }}{% endif %}{% if u.tls_over %} · {{ _("{n} TLS domains over the plan", n=u.tls_over) }}{% endif %}{% if u.extra_cost_text %} · {{ _("~{cost} extra", cost=u.extra_cost_text) }}{% endif %}{% if usage|length > 1 %} · <a href="/ajustes/cuentas">{{ _("{n} accounts", n=usage|length) }}</a>{% endif %}</p>
-      {% else %}
-        <p class="stat__value">{{ _('Configured') if backup_configured else _('Not configured') }}</p>
-        <p class="stat__note">{{ u.error if u and u.error else (_('Resources ready to switch') if backup_configured else _('Prepare a domain on a backup CDN')) }}</p>
-      {% endif %}
+      <p class="stat__label">{{ m.icon('cloud') }} {{ _("Backup CDNs") }}</p>
+      <p class="stat__value">{{ _('Configured') if backup_configured else _('Not configured') }}</p>
+      <p class="stat__note">{{ _('Resources ready to switch') if backup_configured else _('Prepare a domain on a backup CDN') }}</p>
     </div>
+    {% endif %}
     {% for o in origin_health %}
     <div class="card stat">
       <p class="stat__label">{{ m.icon('server') }} {{ _("Origin {server}", server=o.server) }}</p>
@@ -120,6 +115,24 @@
     </div>
     {% endfor %}
   </div>
+  {% if usage %}
+  <section class="card backup-usage" aria-labelledby="respaldo-mes">
+    <div class="card__head"><h2 id="respaldo-mes">{{ m.icon('cloud') }} {{ _("Backup CDNs · this month") }}</h2><a class="mono" href="/ajustes/planes">{{ _("Plans and usage") }}</a></div>
+    <ul class="backup-usage__list">
+      {% for u in usage %}
+      <li>
+        <p class="backup-usage__name"><span class="key key--{{ u.provider }}" aria-hidden="true"></span><strong>{{ cdn_label(u.provider) }}</strong>{% if usage|selectattr('provider', 'equalto', u.provider)|list|length > 1 %} <span class="muted">«{{ u.label }}»</span>{% endif %}
+          {% if u.error %}<span class="pill pill--nodata">{{ _("No data") }}</span>{% elif u.over_plan %}<span class="pill pill--blocked">{{ _("Over the plan") }}</span>{% endif %}</p>
+        {% if u.error %}<p class="help flush">{{ u.error }}</p>
+        {% else %}
+        <div class="backup-usage__meters">{{ m.usage_meters(u) }}</div>
+        {% if u.extra_cost_text %}<p class="backup-usage__cost mono">{{ _("~{cost} extra this month", cost=u.extra_cost_text) }}</p>{% endif %}
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
 </section>
 
 <section aria-labelledby="dominios">
