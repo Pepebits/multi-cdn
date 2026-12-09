@@ -80,7 +80,7 @@ def test_fastly_alerts_on_traffic_requests_and_tls_domains_with_the_cost(client,
     asyncio.run(gcore_usage.refresh_usage(state, NOW))
     got = alerts(state)
     assert any("Tráfico de Fastly" in a and "al 150 %" in a and "$0.12 por GB" in a for a in got)
-    assert any("Peticiones de Fastly" in a and "1,5 M de 1,0 M" in a for a in got)
+    assert any("Peticiones de Fastly" in a and "1,5 M de 1 M" in a for a in got)
     assert any("7 dominios TLS, 5 incluidos" in a and "$20.00 al mes" in a for a in got)
     u = next(iter(state.usage.values()))
     assert u.extra_cost == 50 * 0.12 + 0.5 * 1.0 + 2 * 20.0  # 46.50
@@ -132,3 +132,8 @@ def test_preparing_on_fastly_warns_about_paid_tls_domains(client, monkeypatch):
     asyncio.run(backup_setup._warn_tls_domains(state, "fastly", "tok", ["a.example.org"], Job()))
     asyncio.run(backup_setup._warn_tls_domains(state, "gcore", "tok", ["x.example.com"] * 9, Job()))
     assert not lines  # nothing new on Fastly; Gcore does not charge per TLS domain
+
+
+def test_human_counts():
+    assert gcore_usage.human_count(1000 * 1000**2) == "1.000 M" and gcore_usage.human_count(1_500_000) == "1,5 M"
+    assert gcore_usage.human_count(25_300) == "25.300"

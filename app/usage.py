@@ -149,6 +149,8 @@ def human(n: int) -> str:
 
 
 def human_count(n: int) -> str:
+    if n >= MILLION and n % MILLION == 0:
+        return f"{n // MILLION:,} M".replace(",", ".")
     if n >= MILLION:
         return f"{n / MILLION:.1f} M".replace(".", ",")
     return f"{n:,}".replace(",", ".")
