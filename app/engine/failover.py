@@ -290,10 +290,26 @@ def current_backup(state, cfg) -> str | None:
     return None
 
 
-def _backup_in_use(state, cfg) -> str:
+SIM_KEY = "sim_backup_provider:{}"
+
+
+def remember_simulated(state, name: str, provider: str | None) -> None:
+    """Dry run: the backup a simulated switch went to (the real DNS never shows it)."""
+    state.events.set_value(SIM_KEY.format(name), provider or "")
+
+
+def _simulated(state, name: str) -> str | None:
+    if not state.dry_run or not state.engine.get(name).sim_backup:
+        return None
+    value = state.events.get_value(SIM_KEY.format(name))
+    return value if backups.is_backup(value) else None
+
+
+def backup_in_use(state, cfg, name: str | None = None) -> str:
     """The backup CDN to name for a domain that is (or, simulated, is believed to be) on a backup:
-    where its DNS points, else the first one it would switch to."""
-    return current_backup(state, cfg) or next(iter(ready_backups(cfg)), None) or next(iter(backups.BACKUPS))
+    the one a simulated switch went to, where its DNS points, else the first one it would use."""
+    return ((name and _simulated(state, name)) or current_backup(state, cfg)
+            or next(iter(switch_targets(cfg)), None) or next(iter(backups.BACKUPS)))
 
 
 async def switch_to_backup(state, name: str, provider: str) -> tuple[list, bool]:
@@ -334,7 +350,7 @@ async def return_to_cloudflare(state, name: str, *, force_all: bool = False,
     domain = state.inventory.domains[name]
     client = state.cloudflare_for(domain)
     cf_live = getattr(state, "cf_live", {})
-    simulated_on = (current_backup(state, domain) or next(iter(ready_backups(domain)), None)) if force_all else None
+    simulated_on = backup_in_use(state, domain, name) if force_all else None
     diff: list = []
     try:
         for h in domain.hostnames:
@@ -359,6 +375,26 @@ async def return_to_cloudflare(state, name: str, *, force_all: bool = False,
 
 # ---------------------------------------------------------------- comprobaciones previas
 
+async def origin_rejects(state, cfg, provider: str) -> str | None:
+    """Whether the origin refuses this CDN's secret header (403 from Caddy's origin_auth): the CDN
+    would then answer every visitor with 403, which its edge probes count as serving. Asked
+    straight to the origin, like origin_health; None if it accepts it or cannot be asked."""
+    import os
+    from ..backup_setup import origin_secret
+    from ..origin_health import probe
+    if os.environ.get("MULTICDN_OFFLINE") == "1":
+        return None
+    for h in cfg.hostnames:
+        server = state.inventory.servers.get(h.server)
+        if h.failover and h.origin_kind != "tunnel" and server and server.origin_ipv4:
+            _ok, detail = await probe(str(server.origin_ipv4), h.name, {"X-Origin-Auth": origin_secret(state.secrets, provider)})
+            if detail == "HTTP 403":
+                return tn("the origin rejects the {cdn} secret header (HTTP 403): regenerate the Caddy file with "
+                          "origin-secrets --caddy and reload Caddy", cdn=backups.label(provider))
+            return None
+    return None
+
+
 async def check_backup(state, name: str, provider: str) -> str | None:
     """None si el CDN de respaldo `provider` puede servir el dominio; si no, el motivo.
 
@@ -382,6 +418,8 @@ async def check_backup(state, name: str, provider: str) -> str | None:
             status = "active"
         if status != "active":
             return tn("the {cdn} resource is not active on the whole edge yet (status «{status}»)", cdn=cdn, status=status)
+    if problem := await origin_rejects(state, domain, provider):
+        return problem
     for h in (h for h in domain.hostnames if h.failover):
         target = h.targets.get(provider)
         if not target:
@@ -608,7 +646,7 @@ async def _act(state, view, cfg, st: DomainState, decision: Decision, now: datet
         room_at = sorted(st.switches)[len(st.switches) - FLAP_MAX] + FLAP_WINDOW
         alerts.problem(state, flap_key, tn("Return to Cloudflare postponed: {count} switches in 6 h. It stays on "
                                            "{cdn} until {time}", count=len(st.switches),
-                                           cdn=backups.label(_backup_in_use(state, cfg)),
+                                           cdn=backups.label(backup_in_use(state, cfg, name)),
                                            time=_fmt(room_at, now, notify_lang())),
                        domain=name, now=now)
         return
@@ -655,6 +693,8 @@ async def _act(state, view, cfg, st: DomainState, decision: Decision, now: datet
         except SwitchFailed as exc:
             return fail("switch_failed", tn("Automatic switch to {cdn} failed: {error}", cdn=cdn, error=exc), exc.diff)
         st.sim_backup = True if simulated else None
+        if simulated:
+            remember_simulated(state, name, target)
         reasons = "; ".join(decision.reasons)
         if problems:  # an earlier backup failed its check: say why this one was used
             reasons = tn("{reasons} (not {skipped})", reasons=reasons, skipped="; ".join(problems))
@@ -662,7 +702,7 @@ async def _act(state, view, cfg, st: DomainState, decision: Decision, now: datet
                                tn("Automatic switch to {cdn}: {reasons}", cdn=cdn, reasons=reasons))
     else:
         target = "cloudflare"
-        source = _backup_in_use(state, cfg)
+        source = backup_in_use(state, cfg, name)
         try:
             diff, simulated = await return_to_cloudflare(state, name, force_all=state.dry_run and st.sim_backup is True,
                                                          only_switchable=True)
@@ -721,7 +761,7 @@ def describe(state, name: str, now: datetime | None = None) -> dict:
     on_backup = on is not None
     if state.dry_run and st.sim_backup is not None:
         on_backup = st.sim_backup
-    cdn = backups.label(on or _backup_in_use(state, cfg))
+    cdn = backups.label(on or backup_in_use(state, cfg, name))
     match = calendar.active(now, match_lead(state, cfg.priority)) if calendar and cfg.policy == "preventive" else None
     wait = int(return_after(state, cfg.priority).total_seconds() // 60)
     if on_backup and match:

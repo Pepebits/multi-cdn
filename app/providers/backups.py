@@ -133,6 +133,6 @@ def transition_target(transition: str | None) -> str | None:
     src, dst = (p.strip().lower() for p in transition.split(" → ", 1))
     if dst == "cf" and src in BACKUPS:
         return PRIMARY
-    if src == "cf" and dst in BACKUPS:
+    if src in (*BACKUPS, "cf") and dst in BACKUPS:  # from Cloudflare, or from another backup
         return dst
     return None

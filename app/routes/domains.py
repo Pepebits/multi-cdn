@@ -418,6 +418,8 @@ async def _delete_domain(request, s, name, domain, back, dns_action, delete_back
             if not token:
                 raise ValueError(tn("There is no {cdn} credential to delete the resource", cdn=backups.label(b.provider)))
             await backups.adapter(b.provider).delete_resource(token, b.resource_id)
+            # Recorded at once: if the next one fails, a retry does not try this one again.
+            s.store.set_backup(name, b.provider, resource_id=None, ssl_id=None, cert_not_after=None)
             deleted.append(backups.label(b.provider))
     except (OriginExposureError, ValueError, RuntimeError, httpx.HTTPError) as exc:
         s.events.add(actor=_actor(request), kind="error", domain=name, summary=tn("Not deleted: {error}", error=exc))
@@ -460,8 +462,7 @@ async def volver_cloudflare(request: Request, name: str, confirm: str = Form("")
     if confirm.strip().lower() != name.lower():
         return _back(url, error=tr("Type the domain name to confirm"))
     async with s.engine_lock:  # no cruzarse con un ciclo del motor
-        source = failover.current_backup(s, s.inventory.domains[name]) or \
-            next(iter(failover.switch_targets(s.inventory.domains[name])), None) or next(iter(backups.BACKUPS))
+        source = failover.backup_in_use(s, s.inventory.domains[name], name)
         try:
             diff, simulated = await failover.return_to_cloudflare(s, name, force_all=s.dry_run and s.engine.get(name).sim_backup is True)
         except SwitchFailed as exc:
@@ -497,6 +498,10 @@ async def cambiar(request: Request, name: str, target: str = Form(...), confirm:
         return _back(url, error=tr("Target not available yet"))
     cdn = backups.label(target)
     async with s.engine_lock:  # no cruzarse con un ciclo del motor
+        cfg = s.inventory.domains[name]
+        # From another backup (Gcore → Fastly, say) the history says so, not "CF → ...".
+        source = (failover.backup_in_use(s, cfg, name)
+                  if failover.current_backup(s, cfg) or (s.dry_run and s.engine.get(name).sim_backup) else "cloudflare")
         try:
             diff, simulated = await failover.switch_to_backup(s, name, target)
         except SwitchFailed as exc:
@@ -504,8 +509,10 @@ async def cambiar(request: Request, name: str, target: str = Form(...), confirm:
                 s.events.add(actor=_actor(request), kind="error", domain=name, summary=str(exc), dns_diff=exc.diff)
             return _back(url, error=str(exc))
         s.engine.manual_change(name, to_backup=True, simulated=simulated)
+        if simulated:
+            failover.remember_simulated(s, name, target)
     s.events.add(actor=_actor(request), kind="switch", domain=name,
-                 transition=backups.transition_between("cloudflare", target),
+                 transition=backups.transition_between(source, target),
                  summary=tn("Manual switch to {cdn} from the panel", cdn=cdn), dns_diff=diff, simulated=simulated)
     await _after_inventory_change(s)
     if not simulated:

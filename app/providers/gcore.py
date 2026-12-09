@@ -171,7 +171,10 @@ async def account_limits(token: str) -> dict:
 async def delete_resource(token: str, resource_id: str) -> None:
     """Gcore exige desactivar el recurso (PUT con active=false y su originGroup) antes de borrarlo."""
     async with _client(token) as c:
-        res = _check(await c.get(f"/cdn/resources/{resource_id}"), N_("the resource read"))
+        r = await c.get(f"/cdn/resources/{resource_id}")
+        if r.status_code == 404:
+            return  # already gone (a retried deletion)
+        res = _check(r, N_("the resource read"))
         if res.get("active", True):
             _check(await c.put(f"/cdn/resources/{resource_id}", json={"originGroup": res["originGroup"], "active": False}),
                    N_("the resource deactivation"))

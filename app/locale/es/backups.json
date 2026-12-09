@@ -124,11 +124,11 @@
   "the TLS configuration list": "la lista de configuraciones TLS",
   "the TLS configuration read": "la lectura de la configuración TLS",
   "the cache settings": "los ajustes de caché",
-  "the certificate deletion": "el borrado del certificado",
   "the domain creation": "el alta del dominio",
   "the domain list": "la lista de dominios",
   "the domain removal": "la baja del dominio",
   "the origin backend": "el backend del origen",
+  "the origin rejects the {cdn} secret header (HTTP 403): regenerate the Caddy file with origin-secrets --caddy and reload Caddy": "el origen rechaza la cabecera secreta de {cdn} (HTTP 403): regenera el fichero de Caddy con origin-secrets --caddy y recarga Caddy",
   "the origin secret has characters Fastly cannot take": "el secreto del origen tiene caracteres que Fastly no admite",
   "the private key list": "la lista de claves privadas",
   "the private key upload": "la subida de la clave privada",
@@ -186,5 +186,6 @@
   "{n} of them is on a backup CDN now and stays there until you return it to Cloudflare.": "{n} de ellos está ahora en un CDN de respaldo y se queda allí hasta que lo devuelvas a Cloudflare.",
   "{n} of {total} domains on a backup CDN": "{n} de {total} dominios en un CDN de respaldo",
   "{reasons} (not {skipped})": "{reasons} (no {skipped})",
+  "{target} is not a {cdn} target": "{target} no es un destino de {cdn}",
   "{time} on a backup CDN": "{time} en un CDN de respaldo"
 }

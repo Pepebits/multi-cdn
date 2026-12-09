@@ -292,6 +292,9 @@ class InventoryStore:
         if unknown:
             raise ValueError(tr("unknown backup CDN: {name}", name=", ".join(sorted(unknown))))
         normalized = {p: normalize_hostname(t) if t else None for p, t in (targets or {}).items()}
+        for provider, target in normalized.items():
+            if target and not backup_cdns.BACKUPS[provider].owns(target):
+                raise ValueError(tr("{target} is not a {cdn} target", target=target, cdn=backup_cdns.label(provider)))
         with self.conn:
             self.conn.execute(
                 "INSERT INTO hostnames (name, domain, server, backups, cloudflare_record_id)"

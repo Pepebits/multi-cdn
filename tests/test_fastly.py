@@ -57,7 +57,8 @@ class FakeFastly:
             sid = f"SVC{len(self.services) + 1}"
             self.services[sid] = {"id": sid, "name": form["name"]}
             self.versions[(sid, 1)] = {"number": 1, "active": False, "locked": False, "domain": {}, "backend": {},
-                                       "header": {}, "request_settings": {}, "settings": {}}
+                                       "header": {}, "request_settings": {}, "settings": {},
+                                       "condition": {}, "cache_settings": {}}
             return httpx.Response(200, json={"id": sid, "versions": [{"number": 1}]})
         if parts[0] == "service" and len(parts) >= 2:
             sid = parts[1]
@@ -408,3 +409,128 @@ def test_preparation_on_fastly_uses_the_shared_flow(both, monkeypatch, api):
         backup_setup.origin_secret(both.secrets, "fastly"))
     assert backup_setup.origin_secret(both.secrets, "fastly") != backup_setup.origin_secret(both.secrets, "gcore")
     assert any("HTTP 200 via Fastly" in text for _level, text in job.lines)
+
+
+# ---------------------------------------------------------------- review fixes
+
+def test_a_403_from_the_origin_vetoes_the_backup(both, monkeypatch):
+    """Caddy without the CDN's secret answers 403, which the edge probe alone counts as serving."""
+    from app import origin_health
+    monkeypatch.delenv("MULTICDN_OFFLINE")
+    seen = []
+
+    async def probe(ip, host, headers, timeout=10):
+        seen.append((ip, host, headers["X-Origin-Auth"]))
+        return True, "HTTP 403"
+    monkeypatch.setattr(origin_health, "probe", probe)
+    cfg = both.inventory.domains["example.com"]
+    problem = asyncio.run(failover.origin_rejects(both, cfg, "fastly"))
+    assert "HTTP 403" in problem and "origin-secrets --caddy" in problem
+    assert seen == [("192.0.2.10", "example.com", backup_setup.origin_secret(both.secrets, "fastly"))]
+
+    async def accepted(ip, host, headers, timeout=10):
+        return True, "HTTP 200"
+    monkeypatch.setattr(origin_health, "probe", accepted)
+    assert asyncio.run(failover.origin_rejects(both, cfg, "fastly")) is None
+
+
+def test_simulation_remembers_which_backup_it_switched_to(both, client):
+    both.result["gcore"] = "gcore broken"
+    both.feed = feed(True)
+    run(both, T0)
+    assert switches(both)[0].transition == "CF → FASTLY"
+    assert "En Fastly" in failover.describe(both, "example.com", now=T0)["text"]
+    client.post("/dominios/example.com/volver", data={"confirm": "example.com"})
+    back = switches(both)[0]
+    assert back.transition == "FASTLY → CF" and all(before == "CNAME → Fastly" for _h, before, _a in back.dns_diff)
+
+
+def test_manual_switch_between_backups_names_both(both, client):
+    both.resolutions = {h: Resolution(h, ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore")
+                        for h in ("example.com", "www.example.com")}
+    client.post("/dominios/example.com/cambiar", data={"target": "fastly", "confirm": "example.com"})
+    assert switches(both)[0].transition == "GCORE → FASTLY"
+    assert backups.transition_target("GCORE → FASTLY") == "fastly"
+
+
+def test_targets_must_belong_to_their_cdn(both):
+    with pytest.raises(ValueError, match="no es un destino de Gcore"):
+        both.store.upsert_hostname("example.com", "example.com", server="vps-1",
+                                   targets={"gcore": "t.sni.global.fastly.net"})
+    with pytest.raises(ValueError, match="no es un destino de Fastly"):
+        both.store.upsert_hostname("example.com", "example.com", server="vps-1", targets={"fastly": "origin.example.org"})
+
+
+def test_a_failed_deletion_can_be_retried(both, client, monkeypatch):
+    from app.providers import gcore
+    gc, fa = both.creds.add("gcore", "GC", "gc-token-123456"), both.creds.add("fastly", "FA", "fa-token-123456")
+    both.store.set_credentials("example.com", both.inventory.domains["example.com"].cloudflare_credential,
+                               {"gcore": gc, "fastly": fa})
+    both.reload()
+    deleted, fail = [], [True]
+
+    async def gcore_delete(token, rid):
+        deleted.append(("gcore", rid))
+
+    async def fastly_delete(token, rid):
+        if fail[0]:
+            raise RuntimeError("Fastly rejected the TLS activation removal (HTTP 500)")
+        deleted.append(("fastly", rid))
+    monkeypatch.setattr(gcore, "delete_resource", gcore_delete)
+    monkeypatch.setattr(fastly, "delete_resource", fastly_delete)
+    form = {"confirm": "example.com", "dns_action": "cloudflare", "delete_backups": "1"}
+    client.post("/dominios/example.com/eliminar", data=form)
+    both.reload()
+    assert "example.com" in both.inventory.domains and deleted == [("gcore", "33")]
+    fail[0] = False
+    client.post("/dominios/example.com/eliminar", data=form)
+    assert deleted == [("gcore", "33"), ("fastly", "SVC1")]  # Gcore is not asked again
+    assert "example.com" not in both.store.load().domains
+
+
+def test_gcore_resource_already_gone_counts_as_deleted(monkeypatch):
+    from app.providers import gcore
+
+    def client(token):
+        return httpx.AsyncClient(base_url=gcore.API, transport=httpx.MockTransport(
+            lambda r: httpx.Response(404, json={"detail": "not found"})))
+    monkeypatch.setattr(gcore, "_client", client)
+    asyncio.run(gcore.delete_resource("tok", "33"))
+
+
+def test_scope_is_read_from_the_space_delimited_field(monkeypatch):
+    def client(_token):
+        return httpx.AsyncClient(base_url=fastly.API, transport=httpx.MockTransport(
+            lambda r: httpx.Response(200, json={"scope": "global purge_all", "services": []})))
+    monkeypatch.setattr(fastly, "_client", client)
+    assert asyncio.run(fastly.verify_token("tok"))[0]
+
+
+def test_a_hostname_that_leaves_the_domain_releases_its_tls(api):
+    asyncio.run(fastly.provision("tok", _req()))
+    asyncio.run(fastly.provision("tok", _req(hostnames=["example.com"], previous_ssl_id="CERT1")))
+    assert set(api.activations) == {"example.com"}
+
+
+def test_deleting_the_service_keeps_a_certificate_that_is_not_ours(api):
+    asyncio.run(fastly.provision("tok", _req()))
+    api.certs["MINE"] = {"name": "my-own-cert", "key": "x"}
+    api.activations["www.example.com"]["cert"] = "MINE"
+    asyncio.run(fastly.delete_resource("tok", "SVC1"))
+    assert "MINE" in api.certs and "www.example.com" in api.activations and "CERT1" not in api.certs
+
+
+def test_uncacheable_and_private_requests_are_passed(api):
+    asyncio.run(fastly.provision("tok", _req()))
+    v = api.versions[("SVC1", 1)]
+    assert v["request_settings"]["multicdn-private"] == {"action": "pass", "request_condition": "multicdn-private"}
+    assert "req.http.Cookie" in v["condition"]["multicdn-private"]["statement"]
+    assert v["cache_settings"]["multicdn-uncacheable"]["action"] == "pass"
+    assert "beresp.ttl <= 0s" in v["condition"]["multicdn-uncacheable"]["statement"]
+
+
+def test_an_update_with_the_same_certificate_does_not_upload_its_key_again(api):
+    asyncio.run(fastly.provision("tok", _req()))
+    api.calls.clear()
+    asyncio.run(fastly.provision("tok", _req(previous_ssl_id="CERT1")))
+    assert ("POST", "/tls/private_keys") not in api.calls

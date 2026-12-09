@@ -29,6 +29,8 @@ JSONAPI = "application/vnd.api+json"
 BACKEND = "origin"
 HEADER = "multicdn-origin-auth"
 REQUEST_SETTING = "multicdn"
+PRIVATE_REQUEST = "multicdn-private"   # condition and request setting: pass requests with cookies
+UNCACHEABLE = "multicdn-uncacheable"   # condition and cache setting: pass what must not be cached
 SERVICE_PREFIX = "multicdn-"
 
 
@@ -63,7 +65,8 @@ async def verify_token(token: str) -> tuple[bool, str]:
         r = await c.get("/tokens/self")
     if r.status_code == 200:
         body = r.json()
-        scopes = body.get("scopes") or [body.get("scope") or "?"]
+        # "scope" is space-delimited ("global purge_all"); newer answers also carry "scopes".
+        scopes = body.get("scopes") or (body.get("scope") or "").split() or ["?"]
         if "global" not in scopes:
             return False, tn("The Fastly token needs the global scope (it has: {scopes})", scopes=", ".join(scopes))
         if body.get("services"):
@@ -107,8 +110,9 @@ async def _upsert(c: httpx.AsyncClient, base: str, kind: str, name: str, fields:
 _VCL_SAFE = re.compile(r"[A-Za-z0-9_-]+")
 
 
-async def ensure_service(token: str, req: Provision) -> tuple[str, int]:
-    """Create or update the domain's service and activate the new version. Returns (id, version)."""
+async def ensure_service(token: str, req: Provision) -> tuple[str, int, set[str]]:
+    """Create or update the domain's service and activate the new version. Returns (id, version,
+    hostnames that left it)."""
     if not _VCL_SAFE.fullmatch(req.secret_header):  # it goes inside a VCL string literal
         raise ValueError(tr("the origin secret has characters Fastly cannot take"))
     name = SERVICE_PREFIX + req.domain
@@ -126,7 +130,8 @@ async def ensure_service(token: str, req: Provision) -> tuple[str, int]:
         for host in req.hostnames:
             if host not in current:
                 _check(await c.post(f"{base}/domain", data=_form({"name": host})), N_("the domain creation"))
-        for host in current - set(req.hostnames):
+        removed = current - set(req.hostnames)
+        for host in removed:
             _check(await c.delete(f"{base}/domain/{host}"), N_("the domain removal"))
 
         # One HTTPS backend; each request keeps the Host the visitor asked for. The origin's
@@ -143,15 +148,32 @@ async def ensure_service(token: str, req: Provision) -> tuple[str, int]:
         await _upsert(c, base, "request_settings", REQUEST_SETTING, {
             "force_ssl": True, "xff": "append",
         }, N_("the request settings"))
-        # Nothing is cached unless the origin's Cache-Control says so (dynamic sites, sessions).
+        # Nothing is cached unless the origin's Cache-Control says so (dynamic sites, sessions):
+        # default TTL 0, and what is not cacheable is passed, not collapsed into one origin request
+        # at a time. Requests with a cookie or credentials always go to the origin, so a page made
+        # for one visitor is never served to another (Fastly does not key the cache on cookies).
         _check(await c.put(f"{base}/settings", data=_form({"general.default_ttl": 0})), N_("the cache settings"))
+        await _upsert(c, base, "condition", PRIVATE_REQUEST, {
+            "type": "REQUEST", "statement": "req.http.Cookie || req.http.Authorization", "priority": 10,
+        }, N_("the cache settings"))
+        await _upsert(c, base, "request_settings", PRIVATE_REQUEST, {
+            "action": "pass", "request_condition": PRIVATE_REQUEST,
+        }, N_("the cache settings"))
+        await _upsert(c, base, "condition", UNCACHEABLE, {
+            "type": "CACHE", "priority": 10,
+            "statement": 'beresp.ttl <= 0s || beresp.http.Cache-Control ~ "(private|no-store|no-cache)" '
+                         '|| beresp.http.Set-Cookie',
+        }, N_("the cache settings"))
+        await _upsert(c, base, "cache_settings", UNCACHEABLE, {
+            "action": "pass", "cache_condition": UNCACHEABLE,
+        }, N_("the cache settings"))
 
         valid = _check(await c.get(f"{base}/validate"), N_("the version validation")) or {}
         if valid.get("status") not in (None, "ok"):
             raise FastlyError(tn("Fastly rejected the configuration: {errors}",
                                  errors="; ".join(valid.get("errors") or [valid.get("msg") or "?"])), 400)
         _check(await c.put(f"{base}/activate"), N_("the version activation"))
-    return service_id, version
+    return service_id, version, removed
 
 
 # ---------------------------------------------------------------- TLS (own certificate)
@@ -159,7 +181,7 @@ async def ensure_service(token: str, req: Provision) -> tuple[str, int]:
 async def _upload_key(c: httpx.AsyncClient, name: str, privkey: str) -> None:
     r = await _jsonapi(c, "POST", "/tls/private_keys",
                        {"data": {"type": "tls_private_key", "attributes": {"key": privkey, "name": name}}})
-    if r.status_code in (409, 422) and re.search(r"already|exist|duplicate", r.text, re.I):
+    if 400 <= r.status_code < 500 and re.search(r"already|exist|duplicate", r.text, re.I):
         return  # the same key was uploaded by an earlier attempt
     _check(r, N_("the private key upload"))
 
@@ -178,10 +200,10 @@ async def _certificates(c: httpx.AsyncClient) -> list[dict]:
 async def ensure_certificate(c: httpx.AsyncClient, req: Provision) -> str:
     """The certificate's id on Fastly: the one already uploaded with this name, the previous one
     replaced in place (renewal), or a new one."""
-    await _upload_key(c, req.cert_name, req.privkey)
     same = next((x for x in await _certificates(c) if (x.get("attributes") or {}).get("name") == req.cert_name), None)
-    if same:
+    if same:  # uploaded by an earlier attempt or update: its key is there too
         return same["id"]
+    await _upload_key(c, req.cert_name, req.privkey)
     attributes = {"cert_blob": req.fullchain, "name": req.cert_name}
     if req.previous_ssl_id:
         r = await _jsonapi(c, "PATCH", f"/tls/certificates/{req.previous_ssl_id}",
@@ -261,7 +283,7 @@ async def _delete_unused_keys(c: httpx.AsyncClient, domain: str) -> None:
 
 
 async def provision(token: str, req: Provision) -> Provisioned:
-    service_id, version = await ensure_service(token, req)
+    service_id, version, removed = await ensure_service(token, req)
     req.log(tr("Fastly service multicdn-{domain} ready (id {id}, version {version} active): {hosts} · cache only if "
                "the origin asks for it · HTTPS to the origin · X-Origin-Auth header",
                domain=req.domain, id=service_id, version=version, hosts=", ".join(req.hostnames)))
@@ -269,6 +291,9 @@ async def provision(token: str, req: Provision) -> Provisioned:
         cert_id = await ensure_certificate(c, req)
         req.log(tr("Certificate on Fastly as {name} (id {id})", name=req.cert_name, id=cert_id))
         configuration = await ensure_activations(c, req.hostnames, cert_id)
+        for host in removed:  # left the domain: its TLS would keep holding our certificate
+            if (act := await _activation(c, host)) is not None:
+                await c.delete(f"/tls/activations/{act['id']}")
         target = await dns_target(c, configuration)
         req.log(tr("TLS active on Fastly for {hosts} · DNS target: {target}", hosts=", ".join(req.hostnames),
                    target=target))
@@ -297,9 +322,14 @@ async def delete_resource(token: str, resource_id: str) -> None:
         details = _check(r, N_("the service read"))
         active = details.get("active_version") or {}
         hosts = [d["name"] for d in (details.get("version") or active).get("domains") or []]
+        name = details.get("name") or ""
+        domain = name[len(SERVICE_PREFIX):] if name.startswith(SERVICE_PREFIX) else None
+        ours = {x["id"] for x in await _certificates(c)
+                if domain and ((x.get("attributes") or {}).get("name") or "").startswith(f"multicdn-{domain}-")}
         certs = set()
         for host in hosts:
-            if (act := await _activation(c, host)) is not None:
+            # Only TLS the panel set up: a certificate of the user's own on this host stays.
+            if (act := await _activation(c, host)) is not None and _rel(act, "tls_certificate") in ours:
                 certs.add(_rel(act, "tls_certificate"))
                 _check(await c.delete(f"/tls/activations/{act['id']}"), N_("the TLS activation removal"))
         if active.get("number"):
@@ -307,12 +337,11 @@ async def delete_resource(token: str, resource_id: str) -> None:
                    N_("the service deactivation"))
         _check(await c.delete(f"/service/{resource_id}"), N_("the service deletion"))
         for cert in filter(None, certs):
-            r = await c.delete(f"/tls/certificates/{cert}")
-            if r.status_code not in (200, 204, 404):
-                _check(r, N_("the certificate deletion"))
-        name = details.get("name") or ""
-        if name.startswith(SERVICE_PREFIX):
-            await _delete_unused_keys(c, name[len(SERVICE_PREFIX):])
+            # Best effort: the service is already gone, and Fastly may still be removing the
+            # activations. A certificate left behind is unused and costs nothing.
+            await c.delete(f"/tls/certificates/{cert}")
+        if domain:
+            await _delete_unused_keys(c, domain)
 
 
 async def delete_certificate(token: str, ssl_id: str) -> None:

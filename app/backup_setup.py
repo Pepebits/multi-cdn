@@ -191,6 +191,10 @@ async def _prepare(state, name: str, job: Job, renewal: bool = False) -> None:
             ok, msg = False, f"{n}: {type(exc).__name__}"
         job.log(msg, "ok" if ok else "warn")
 
+    from .engine.failover import origin_rejects
+    if problem := await origin_rejects(state, state.inventory.domains[name], provider):
+        job.log(problem, "error")  # prepared, but every visitor would get 403 through it
+
     code = None
     date = format_when(cert.not_after, notify_lang(), time=False)
     if renewal:

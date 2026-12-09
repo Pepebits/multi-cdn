@@ -130,7 +130,9 @@ async def switch(name: str, target: str, *, assume_yes: bool = False, force: boo
                                      target=TARGETS[target])).strip() != name:
             out(tn("Cancelled: nothing has changed"))
             return 1
-        source = failover.current_backup(state, domain) if not to_backup else None
+        on_backup = bool(failover.current_backup(state, domain)
+                         or (state.dry_run and state.engine.get(name).sim_backup))
+        source = failover.backup_in_use(state, domain, name) if on_backup or not to_backup else "cloudflare"
         try:
             if to_backup:
                 diff, simulated = await failover.switch_to_backup(state, name, target)
@@ -146,9 +148,9 @@ async def switch(name: str, target: str, *, assume_yes: bool = False, force: boo
             out(tn("Nothing to change: it was already on {target}", target=TARGETS[target]))
             return 0
         state.engine.manual_change(name, to_backup=to_backup, simulated=simulated)
-        transition = backups.transition_between("cloudflare", target) if to_backup else \
-            backups.transition_between(source or failover.current_backup(state, domain) or next(iter(backups.BACKUPS)),
-                                       "cloudflare")
+        if simulated and to_backup:
+            failover.remember_simulated(state, name, target)
+        transition = backups.transition_between(source, target)
         state.events.add(actor="cli", kind="switch", domain=name, transition=transition,
                          summary=tn("Manual switch to {target} from the terminal", target=TARGETS[target]),
                          dns_diff=diff, simulated=simulated)
