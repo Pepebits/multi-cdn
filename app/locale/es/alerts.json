@@ -85,5 +85,19 @@
   "Origin {server} is not responding": "El origen {server} no responde",
   "Match calendar unavailable: the preventive policy only uses the feed": "Calendario de partidos no disponible: la política preventiva solo usa el feed",
   "Alerts can be delivered by {channel} again": "Los avisos vuelven a llegar por {channel}",
-  "The master key is not valid (MULTICDN_SECRET_KEY or data/.secret_key): its {n} secrets cannot be checked": "La clave maestra no es válida (MULTICDN_SECRET_KEY o data/.secret_key): no se pueden comprobar sus {n} secretos"
+  "The master key is not valid (MULTICDN_SECRET_KEY or data/.secret_key): its {n} secrets cannot be checked": "La clave maestra no es válida (MULTICDN_SECRET_KEY o data/.secret_key): no se pueden comprobar sus {n} secretos",
+  "No other DNS record publishes the server's IP any more": "Ningún otro registro DNS publica ya la IP del servidor",
+  "{n} DNS record publishes the server's IP: {records}. Turn on its proxy in Cloudflare, or accept it on the domain page": "{n} registro DNS publica la IP del servidor: {records}. Activa su proxy en Cloudflare o acéptalo en la página del dominio",
+  "{n} DNS records publish the server's IP: {records}. Turn on their proxy in Cloudflare, or accept them on the domain page": "{n} registros DNS publican la IP del servidor: {records}. Activa su proxy en Cloudflare o acéptalos en la página del dominio",
+  "{domain}: other DNS records publish the server's IP: {records}": "{domain}: otros registros DNS publican la IP del servidor: {records}",
+  "That record no longer publishes the server's IP": "Ese registro ya no publica la IP del servidor",
+  "{record}: accepted that it publishes the server's IP": "{record}: aceptado que publique la IP del servidor",
+  "{record}: watched again": "{record}: se vuelve a vigilar",
+  "{record}: accepted, there will be no more warnings": "{record}: aceptado, no habrá más avisos",
+  "Records that publish the server's IP": "Registros que publican la IP del servidor",
+  "They are in the same Cloudflare zone but are not hostnames of this panel. If it is a website, turn on its proxy in Cloudflare. If it has to be public, like a mail server on the same machine, accept it.": "Están en la misma zona de Cloudflare, pero no son hostnames de este panel. Si es una web, activa su proxy en Cloudflare. Si tiene que ser público, como un servidor de correo en la misma máquina, acéptalo.",
+  "Accepted": "Aceptado",
+  "Exposed": "Expuesto",
+  "Watch again": "Volver a vigilar",
+  "Accept": "Aceptar"
 }

@@ -269,6 +269,25 @@
   {% endfor %}
 </section>
 
+{% if zone_leaks %}
+<section class="card" aria-labelledby="zona-titulo" id="zona">
+  <div class="card__head"><h2 id="zona-titulo">{{ m.icon('shield') }} {{ _("Records that publish the server's IP") }}</h2></div>
+  <div class="card__body stack-gap">
+    <p class="help flush">{{ _("They are in the same Cloudflare zone but are not hostnames of this panel. If it is a website, turn on its proxy in Cloudflare. If it has to be public, like a mail server on the same machine, accept it.") }}</p>
+    <ul class="checks checks--actions">
+      {% for leak in zone_leaks %}{% set ok = leak.key in zone_accepted %}
+      <li><span><span class="mono">{{ leak.name }}</span> <span class="muted">{{ leak.type }}</span></span>
+        <form method="post" action="/dominios/{{ d.name }}/zona/aceptar" class="row">{{ csrf_field() }}
+          <input type="hidden" name="record" value="{{ leak.key }}"><input type="hidden" name="accept" value="{{ '0' if ok else '1' }}">
+          <span class="pill {{ 'pill--nodata' if ok else 'pill--blocked' }}">{{ _('Accepted') if ok else _('Exposed') }}</span>
+          <button class="btn btn--sm" type="submit">{{ _('Watch again') if ok else _('Accept') }}<span class="visually-hidden"> {{ leak.name }} {{ leak.type }}</span></button>
+        </form></li>
+      {% endfor %}
+    </ul>
+  </div>
+</section>
+{% endif %}
+
 <details class="card fold" id="config-fold"{% if not cfg.cloudflare_credential %} open{% endif %}>
   <summary class="card__head"><h2 id="config">{{ m.icon('gear') }} {{ _('Configuration') }}</h2></summary>
   <form class="card__body form-grid" method="post" action="/dominios/{{ d.name }}/configuracion">{{ csrf_field() }}

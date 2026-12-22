@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **The whole DNS zone is watched.** Every 15 min the panel reads the Cloudflare zone of each
+  domain and warns if a record that is not one of its hostnames publishes the server's IP: an
+  unproxied `mail`, a forgotten subdomain, a wildcard or an SPF with the address. It never changes
+  the record. One that has to be public can be accepted on the domain page.
+
 ### Changed
 - Telegram alerts show their time in your phone's time zone and fold the DNS changes.
 - The end of a block is sent as a reply to the message that said it started, with ✅ instead of ⚠️.

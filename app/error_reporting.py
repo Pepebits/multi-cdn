@@ -79,6 +79,17 @@ def _origins() -> set:
     return out
 
 
+def find_ips(text: str) -> set[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """The IP addresses written in a text, in any notation."""
+    out = set()
+    for match in (*_IPV4.finditer(text), *_IPV6.finditer(text)):
+        try:
+            out.add(ipaddress.ip_address(match.group(0).split("%")[0]))
+        except ValueError:
+            pass
+    return out
+
+
 @overload
 def scrub_origin(text: str) -> str: ...
 @overload
