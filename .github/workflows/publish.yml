@@ -100,7 +100,7 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           repository: ${{ secrets.DOCKERHUB_USERNAME }}/multi-cdn
-          short-description: 'Keeps sites online during Cloudflare IP blocks by failing over to Gcore, without exposing the origin'
+          short-description: 'Keeps sites online during Cloudflare IP blocks with Gcore or Fastly, without exposing the origin'
           readme-filepath: ./docs/DOCKERHUB.md
 
   announce:
