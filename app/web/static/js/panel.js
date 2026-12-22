@@ -118,7 +118,22 @@ if (document.querySelector('.joblog[data-running]')) setTimeout(() => location.r
 })();
 
 // En pantallas estrechas las gráficas se desplazan dentro de su tarjeta: empezar por lo más reciente.
-document.querySelectorAll('.viz__frame').forEach(f => { f.scrollLeft = f.scrollWidth; });
+// Los nombres de fila y los valores del eje acompañan al desplazamiento.
+document.querySelectorAll('.viz__frame').forEach(f => {
+  const svg = f.querySelector('svg'), stick = f.querySelectorAll('.c-stick');
+  const follow = () => {
+    const x = f.scrollLeft * svg.viewBox.baseVal.width / svg.clientWidth;
+    stick.forEach(t => {
+      // A row name moves only once it reaches the edge; an axis value keeps its margin.
+      const dx = t.classList.contains('c-row') ? Math.max(0, x + 2 - t.getAttribute('x')) : x;
+      t.setAttribute('transform', `translate(${dx} 0)`);
+    });
+  };
+  f.addEventListener('scroll', follow, { passive: true });
+  window.addEventListener('resize', follow);
+  f.scrollLeft = f.scrollWidth;
+  follow();
+});
 
 // Horas del panel (en UTC): cuánto falta o cuánto hace y la hora local del navegador.
 // - <time class="rel" hidden> vacío (cuentas atrás): se rellena, p. ej. "· in 52 min (02:48 local)".
@@ -153,3 +168,7 @@ document.querySelectorAll('.viz__frame').forEach(f => { f.scrollLeft = f.scrollW
   render();
   setInterval(render, 30000);
 })();
+
+// The open settings tab is always in view.
+const openTab = document.querySelector('.tabs a[aria-current="page"]');
+if (openTab) { const ul = openTab.closest('ul'); ul.scrollLeft = openTab.parentElement.offsetLeft - ul.offsetLeft - 24; }

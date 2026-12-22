@@ -44,6 +44,9 @@ def getting_started(s: State, domains) -> list[dict]:
 async def resumen(request: Request):
     s = _state(request)
     domains = s.views()
+    now = datetime.now(UTC)
+    # In its window: from the preventive lead before the kickoff, not only while it is played.
+    match_now = s.calendar.active(now, failover.match_lead(s, "critical")) if s.calendar else None
     steps = getting_started(s, domains)
     return templates.TemplateResponse(request, "resumen.html", _common(
         request, "resumen",
@@ -58,8 +61,8 @@ async def resumen(request: Request):
         # the account closest to (or furthest past) its plan first
         usage=sorted(s.usage.values(), key=lambda u: (u.error is not None, -max(u.percent, u.requests_percent or 0,
                                                                                 100 * bool(u.tls_over)))),
-        match_now=s.calendar.active(datetime.now(UTC), failover.match_lead(s, "critical")) if s.calendar else None,
-        match_next=s.calendar.upcoming(datetime.now(UTC)) if s.calendar else None,
+        match_now=match_now, match_started=match_now is not None and match_now.kickoff <= now,
+        match_next=s.calendar.upcoming(now) if s.calendar else None,
         calendar_error=s.calendar_error,
         steps=steps if not all(st["done"] for st in steps) else None,
         calendar_loaded=s.calendar is not None,

@@ -56,7 +56,12 @@
   {% if domains %}
   {% set on_backup = domains|selectattr('status', 'in', BACKUPS)|list|length %}
   {% set exposed_n = domains|selectattr('status', 'equalto', 'origin')|list|length %}
-  {% set attention = autos.values()|selectattr('short', 'defined')|selectattr('tone', 'in', ['warn', 'error'])|list|length %}
+  {#- An engine that cannot act, or visitors cut off: blocked while still on Cloudflare. #}
+  {% set ns = namespace(attention=0) %}
+  {% for d in domains %}{% set a = autos.get(d.name) %}
+  {% if (a and a.short and a.tone in ('warn', 'error')) or (d.blocked_count and d.status not in BACKUPS) %}{% set ns.attention = ns.attention + 1 %}{% endif %}
+  {% endfor %}
+  {% set attention = ns.attention %}
   <p class="overview-line mono">{{ _("{n} of {total} domains on a backup CDN", n=on_backup, total=domains|length) }} · <span class="{{ 'is-danger' if exposed_n }}">{{ _("exposed: {n}", n=exposed_n) }}</span> · <span class="{{ 'is-warn' if attention }}">{{ _n("{n} needs attention", "{n} need attention", attention) }}</span></p>
   {% endif %}
   <div class="stats">
@@ -80,7 +85,7 @@
     <div class="card stat">
       <p class="stat__label">{{ m.icon('calendar') }} {{ _("Matches") }}</p>
       {% if match_now %}
-        <p class="stat__value">{{ _("Match in progress") }}</p>
+        <p class="stat__value">{{ _("Match in progress") if match_started else _("Match coming up") }}</p>
         <p class="stat__note">{{ match_now.name }} · {{ match_now.kickoff|hhmm }}</p>
       {% elif match_next %}
         <p class="stat__value">{{ match_next.kickoff|when }}</p>
@@ -137,8 +142,14 @@
 
 <section aria-labelledby="dominios">
   <h2 id="dominios" style="margin-bottom:12px">{{ m.icon('globe') }} {{ _("Domains") }}</h2>
+  {#- Problems first, in full; a domain that is fine takes one line. #}
+  {% set ns = namespace(full=[], rows=[]) %}
+  {% for d in domains %}{% set a = autos.get(d.name) %}
+  {% if d.status_tone not in ('ok', 'backup') or d.alerts or (a and a.short and a.tone in ('warn', 'error')) %}{% set ns.full = ns.full + [d] %}{% else %}{% set ns.rows = ns.rows + [d] %}{% endif %}
+  {% endfor %}
+  {% if ns.full %}
   <div class="domains">
-    {% for d in domains %}
+    {% for d in ns.full %}
     <article class="card domain" aria-labelledby="dom-{{ loop.index }}">
       <div class="domain__head">
         <div>
@@ -159,6 +170,7 @@
           {% for a in d.alerts %}<li class="notice notice--{{ a.level if a.level is defined else ('error' if 'expuesto' in a else 'warn') }}">{{ m.icon('alert') }} {{ a }}</li>{% endfor %}
         </ul>
         {% endif %}
+        {% if d.hosts|map(attribute='provider')|unique|list|length > 1 %}
         <section class="isp" aria-labelledby="hosts-{{ loop.index }}">
           <div class="isp__head"><h4 id="hosts-{{ loop.index }}" class="isp__title">{{ _("Hostnames") }}<span class="visually-hidden"> {{ _("of {domain}", domain=d.name) }}</span></h4></div>
           <ul>
@@ -167,14 +179,28 @@
             {% endfor %}
           </ul>
         </section>
+        {% endif %}
         {{ m.isp_list(d, 'isp-' ~ loop.index) }}
       </div>
       <div class="domain__actions">
-        <a class="btn btn--primary" href="/dominios/{{ d.name }}">{{ _("View details") }}<span class="visually-hidden"> {{ _("of {domain}", domain=d.name) }}</span></a>
+        <a class="btn" href="/dominios/{{ d.name }}">{{ _("View details") }}<span class="visually-hidden"> {{ _("of {domain}", domain=d.name) }}</span></a>
       </div>
     </article>
     {% endfor %}
   </div>
+  {% endif %}
+  {% if ns.rows %}
+  <ul class="card domain-rows">
+    {% for d in ns.rows %}
+    <li>
+      <a class="domain-rows__name" href="/dominios/{{ d.name }}">{{ d.name }}</a>
+      <span class="domain-rows__meta mono muted">{{ _("policy {policy}", policy=d.policy_label) }} · {{ _n("{n} hostname", "{n} hostnames", d.hosts|length) }}</span>
+      <span class="pill tone-{{ d.status_tone }}">{{ d.status_label }}</span>
+      {{ m.change_badge(changes.get(d.name)) }}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
 </section>
 
 {% if steps and domains %}{{ setup_card() }}{% endif %}

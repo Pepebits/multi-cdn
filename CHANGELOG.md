@@ -13,7 +13,21 @@ All notable changes to this project are documented here. The format follows
   is down, and stays (and says so) if no other backup works. The usual 15 min between switches apply.
 - "Make first" on the domain page (in the backup's details): choose which backup CDN is tried first.
 
+### Changed
+- Overview: domains with a problem come first, in full; one that is fine, or already on a backup
+  CDN, takes one line. Hostnames are listed only when they are not all on the same CDN, and on a
+  phone the figures go two per row.
+- Settings tabs stay in one row, which scrolls on a phone with the open tab in view.
+- Yellow is kept for an active backup, warnings and main actions; the current menu item, tab,
+  theme and language are black and white.
+- The mass-block banner takes one line on a phone.
+
 ### Fixed
+- Overview: a domain whose Cloudflare IPs are blocked while it is still on Cloudflare counts as
+  needing attention and is shown in red, not green; "Match in progress" waits for the kickoff.
+- Domain page: the backup serving the domain says it is checked every 5 min, not every 6 h.
+- Statistics on a phone: charts keep a readable size, domain names and axis values stay in view
+  while scrolling, and the keyboard can scroll them. The match bands can be seen in the dark theme.
 - The 1 h pause after a switch from the terminal (`app.cli switch`) is kept: the running panel
   could overwrite it with its own older state and undo the switch.
 - The origin firewall rejects an empty Fastly list (with `INCLUDE_FASTLY=1`) and keeps the current

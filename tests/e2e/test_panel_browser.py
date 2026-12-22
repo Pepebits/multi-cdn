@@ -106,3 +106,13 @@ def test_sign_in_with_a_recovery_code_on_a_phone(browser, panel):
     page.wait_for_url(panel["url"] + "/")
     expect(page.locator("h1").first).to_have_text(re.compile("Resumen"))
     context.close()
+
+
+@pytest.mark.parametrize("tab", ["cuentas", "cambio", "cuenta"])
+def test_settings_tabs_stay_in_one_row_with_the_open_one_in_view(signed_in, tab):
+    page = signed_in
+    page.goto(f"{page.base}/ajustes/{tab}")
+    tops = page.eval_on_selector_all(".tabs a", "els => els.map(e => Math.round(e.getBoundingClientRect().top))")
+    assert len(tops) == 7 and len(set(tops)) == 1
+    box = page.locator(".tabs a[aria-current='page']").bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= page.evaluate("window.innerWidth")

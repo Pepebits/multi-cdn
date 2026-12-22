@@ -91,7 +91,7 @@
         <dl class="backup__facts">
           <div><dt>{{ _('DNS target') }}</dt><dd class="mono backup__target" title="{{ b.target or '' }}">{{ b.target or '—' }}</dd></div>
           <div><dt>{{ _('Certificate') }}</dt><dd>{{ _m('valid until {date}', date=b.cert_until|day) if b.cert_until else '—' }}</dd></div>
-          <div><dt>{{ _('Last readiness check') }}</dt><dd>{% if b.ready_check %}{{ b.ready_check[0]|when }} · {% if b.ready_check[1] %}<span class="pill pill--blocked">{{ _('Failing') }}</span>{% else %}<span class="pill pill--free">{{ _('Ready') }}</span>{% endif %}{% else %}{{ _('every 6 h while it is on Cloudflare') }}{% endif %}</dd></div>
+          <div><dt>{{ _('Last readiness check') }}</dt><dd>{% if b.ready_check %}{{ b.ready_check[0]|when }} · {% if b.ready_check[1] %}<span class="pill pill--blocked">{{ _('Failing') }}</span>{% else %}<span class="pill pill--free">{{ _('Ready') }}</span>{% endif %}{% elif d.status == b.key %}{{ _('every 5 min while it serves the domain') }}{% else %}{{ _('every 6 h') }}{% endif %}</dd></div>
         </dl>
         {% else %}
         <p class="help flush backup__facts">{{ _('Creates the origin, the certificate and the resource on {cdn}, without changing the public DNS.', cdn=b.label) }}</p>

@@ -166,6 +166,10 @@ def build_domain(
         else:
             rows.append(IspRow(display, "nodata", None))
 
+    if status == "cloudflare" and any(r.state == "blocked" for r in rows):
+        # Still served by Cloudflare: its visitors at those ISPs cannot reach it.
+        label, tone = tr("Cloudflare blocked"), "danger"
+
     alerts = []
     for h in hosts:
         if h.provider == "origin":
