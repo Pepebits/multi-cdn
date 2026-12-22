@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-22
+
+### Security
+- The image includes Alpine's fixes for busybox (CVE-2026-124747) and SQLite (CVE-2026-119586),
+  both rated high. Update by pulling the new image; there is nothing to change in the
+  configuration.
+
+### Fixed
+- Alpine security fixes now reach every new image: the build renews its OS packages daily instead
+  of reusing old ones from the build cache.
+
 ## [0.5.0] - 2026-12-09
 
 ### Added
