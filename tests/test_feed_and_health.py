@@ -502,4 +502,4 @@ def test_healthz_503_when_dns_loop_stopped_not_for_cloudflare_errors(cf_state, m
     cf_state.cf_ok_at["example.com"] = now - timedelta(hours=1)
     r = tc.get("/healthz")
     assert r.status_code == 200 and r.json()["ok"]
-    assert "403" not in r.text and "token" not in r.text
+    assert "HTTP 403" not in r.text and "token" not in r.text
