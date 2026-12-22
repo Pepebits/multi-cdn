@@ -12,6 +12,9 @@ RUN uv sync --frozen --no-dev --no-install-project \
     && find /app/.venv -name "*.pyi" -delete
 
 FROM python:3.15-alpine
+# CI passes the day's date here: the OS-updates layer is rebuilt every day instead of coming
+# from the build cache with the packages of its first build.
+ARG OS_UPDATES_DATE=unset
 # Alpine security fixes published after the base image (the image scan fails on HIGH ones).
 # pip no se usa en ejecución; el sistema de ficheros es de solo lectura.
 RUN apk upgrade --no-cache \

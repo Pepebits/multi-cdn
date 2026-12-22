@@ -71,6 +71,10 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable={{is_default_branch}}
 
+      # Rebuilds the image's OS-updates layer once a day (see the Dockerfile).
+      - name: Date for the OS updates
+        id: date
+        run: echo "today=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -78,6 +82,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: OS_UPDATES_DATE=${{ steps.date.outputs.today }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           # A bill of materials and a signed record of how the image was built.
