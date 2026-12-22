@@ -179,18 +179,41 @@ class EngineStore:
     def get(self, domain: str) -> DomainState:
         return self._cache.get(domain) or DomainState(domain)
 
-    def save(self, st: DomainState) -> None:
+    def _write(self, st: DomainState, *columns: str) -> None:
+        """Writes only these columns: another process (app.cli switch) may have changed the rest
+        since the cache was read, and writing it back would undo its 1 h pause."""
         self._cache[st.domain] = st
+        values = {
+            "cf_ips": json.dumps({ip: ts.isoformat() for ip, ts in sorted(st.cf_seen.items())}),
+            "sim_backup": None if st.sim_backup is None else int(st.sim_backup),
+            "hold_until": st.hold_until and st.hold_until.isoformat(),
+            "paused": int(st.paused),
+            "clear_since": st.clear_since and st.clear_since.isoformat(),
+            "switches": json.dumps([t.isoformat() for t in st.switches]),
+            "last_error": st.last_error, "hold_reason": st.hold_reason, "error_code": st.error_code,
+        }
         self.conn.execute(
-            "INSERT INTO failover_state (domain, cf_ips, sim_backup, hold_until, paused, clear_since, switches, last_error,"
-            " hold_reason, error_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(domain) DO UPDATE SET cf_ips=excluded.cf_ips,"
-            " sim_backup=excluded.sim_backup, hold_until=excluded.hold_until, paused=excluded.paused,"
-            " clear_since=excluded.clear_since, switches=excluded.switches, last_error=excluded.last_error,"
-            " hold_reason=excluded.hold_reason, error_code=excluded.error_code",
-            (st.domain, json.dumps({ip: ts.isoformat() for ip, ts in sorted(st.cf_seen.items())}), None if st.sim_backup is None else int(st.sim_backup), st.hold_until and st.hold_until.isoformat(),
-             int(st.paused), st.clear_since and st.clear_since.isoformat(),
-             json.dumps([t.isoformat() for t in st.switches]), st.last_error, st.hold_reason, st.error_code))
+            f"INSERT INTO failover_state (domain, {', '.join(columns)}) VALUES (?{', ?' * len(columns)})"
+            f" ON CONFLICT(domain) DO UPDATE SET {', '.join(f'{c}=excluded.{c}' for c in columns)}",
+            (st.domain, *(values[c] for c in columns)))
         self.conn.commit()
+
+    def save(self, st: DomainState) -> None:
+        self._write(st, "cf_ips", "sim_backup", "hold_until", "paused", "clear_since", "switches", "last_error",
+                    "hold_reason", "error_code")
+
+    def save_cycle(self, st: DomainState, *, switched: bool) -> None:
+        """End of an engine cycle. The pause is never written: it belongs to the panel's actions and
+        the terminal. If another process changed it during the cycle, its state replaces this
+        one, except for a switch the engine did make, which is always recorded."""
+        row = self.conn.execute("SELECT paused, hold_until, hold_reason FROM failover_state WHERE domain = ?",
+                                (st.domain,)).fetchone()
+        if row and (bool(row[0]), _dt(row[1])) != (st.paused, st.hold_until):
+            if not switched:
+                self.reload()
+                return
+            st.paused, st.hold_until, st.hold_reason = bool(row[0]), _dt(row[1]), row[2]
+        self._write(st, "sim_backup", "clear_since", "switches", "last_error", "error_code")
 
     def forget(self, domain: str) -> None:
         self._cache.pop(domain, None)
@@ -212,7 +235,7 @@ class EngineStore:
         seen |= {ip: now for ip in ips}
         if stale or seen.keys() != st.cf_seen.keys():
             st.cf_seen = seen
-            self.save(st)
+            self._write(st, "cf_ips")
 
     def manual_change(self, domain: str, *, to_backup: bool, simulated: bool, now: datetime | None = None) -> None:
         """Un cambio hecho a mano manda: el automático de ese dominio espera 1 h."""
@@ -221,7 +244,7 @@ class EngineStore:
         st.hold_reason = "manual"
         st.sim_backup = to_backup if simulated else None
         st.clear_since = None
-        self.save(st)
+        self._write(st, "hold_until", "hold_reason", "sim_backup", "clear_since")
 
     def maintenance(self, domain: str, until: datetime | None) -> None:
         """Pausa el automático de un dominio hasta `until` (None: hasta reanudar a mano)."""
@@ -231,13 +254,13 @@ class EngineStore:
         else:
             st.paused, st.hold_until = False, until
         st.hold_reason = "mantenimiento"
-        self.save(st)
+        self._write(st, "paused", "hold_until", "hold_reason")
 
     def clear_error(self, domain: str) -> None:
         """Descartar el último fallo avisado (sin tocar pausas ni el contador de cambios)."""
         st = self.get(domain)
         st.last_error = st.error_code = None
-        self.save(st)
+        self._write(st, "last_error", "error_code")
 
     def resume(self, domain: str) -> None:
         """Reanudar a mano: también olvida los cambios recientes, o la protección contra cambios
@@ -246,7 +269,7 @@ class EngineStore:
         st.hold_until, st.paused, st.hold_reason = None, False, None
         st.last_error = st.error_code = None
         st.switches = []
-        self.save(st)
+        self._write(st, "hold_until", "paused", "hold_reason", "last_error", "error_code", "switches")
 
 
 # ---------------------------------------------------------------- acciones DNS
@@ -615,7 +638,7 @@ async def evaluate(state, now: datetime | None = None, on_switched=None) -> None
             if decision.action != "none" and not st.held(now):
                 await _act(state, view, cfg, st, decision, now, on_switched)
             if view.name in state.inventory.domains:  # no resucitar un dominio eliminado mientras tanto
-                state.engine.save(st)
+                state.engine.save_cycle(st, switched=now in st.switches)
             return True
         except Exception:
             log.exception("engine: unexpected error on %s", view.name)

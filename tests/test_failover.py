@@ -516,6 +516,50 @@ def test_hold_written_by_another_process_is_respected(st):
     assert not switches(st) and st.engine.get("example.com").hold_until is not None
 
 
+def _terminal(st):
+    """The engine's store as app.cli opens it: another connection, its own cache."""
+    import sqlite3
+    return failover.EngineStore(sqlite3.connect(st.store.conn.execute("PRAGMA database_list").fetchone()[2]))
+
+
+def test_dns_check_keeps_a_pause_written_by_the_terminal(st):
+    st.engine.remember_ips("example.com", [CF_IP], T0)
+    _terminal(st).manual_change("example.com", to_backup=True, simulated=False, now=T0)
+    st.engine.remember_ips("example.com", ["188.114.97.5"], T0)  # before the engine reads the database again
+    assert st.engine.held_now("example.com", T0)
+    assert _terminal(st).get("example.com").cf_ips == [CF_IP, "188.114.97.5"]
+
+
+def test_terminal_switch_during_a_cycle_keeps_its_pause(st, monkeypatch):
+    async def slow_check(state_, name, provider):
+        _terminal(st).manual_change(name, to_backup=False, simulated=True, now=T0)
+        return None
+    monkeypatch.setattr(failover, "check_backup", slow_check)
+    st.feed = feed(True)
+    run(st, T0)
+    assert not switches(st) and st.engine.held_now("example.com", T0)
+    assert st.engine.get("example.com").hold_reason == "manual"
+    assert _terminal(st).get("example.com").sim_backup is False
+
+
+def test_pause_written_while_the_engine_switches_is_kept_with_the_switch(st, monkeypatch):
+    real = failover.switch_to_backup
+
+    async def switch(state_, name, provider):
+        out = await real(state_, name, provider)
+        _terminal(st).maintenance(name, None)
+        return out
+
+    async def check(*_a): return None
+    monkeypatch.setattr(failover, "check_backup", check)
+    monkeypatch.setattr(failover, "switch_to_backup", switch)
+    st.feed = feed(True)
+    run(st, T0)
+    saved = _terminal(st).get("example.com")
+    assert len(switches(st)) == 1 and saved.switches == [T0] and saved.sim_backup is True
+    assert saved.paused and st.engine.get("example.com").paused
+
+
 def test_maintenance_set_while_checking_gcore_stops_the_switch(st, monkeypatch):
     async def slow_check(state_, name, provider):
         state_.engine.maintenance(name, None)  # el usuario pausa mientras se comprueba Gcore

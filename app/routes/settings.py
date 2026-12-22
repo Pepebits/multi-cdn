@@ -114,8 +114,8 @@ async def cuenta_crear(request: Request, provider: str = Form(...), label: str =
     s.events.add(actor=_actor(request), kind="config", summary=tn("{provider} credential added: {label}", provider=PROVIDERS[provider], label=label.strip()))
     try:
         ok, msg = await _check_credential(s, cred_id)
-    except httpx.HTTPError as exc:
-        ok, msg = False, tr("Saved, but it could not be verified: {error}", error=type(exc).__name__)
+    except (RuntimeError, ValueError, httpx.HTTPError) as exc:  # RuntimeError: the provider's API is down
+        ok, msg = False, tr("Saved, but it could not be verified: {error}", error=str(exc) or type(exc).__name__)
     card = f"cuenta-{cred_id}"
     if ok:
         return _card(url, card, ok=tr('"{label}" saved. {msg}', label=label.strip(), msg=msg))
@@ -131,7 +131,7 @@ async def _probe_credential(request: Request, cred_id: int, extra: str = "") -> 
     s = _state(request)
     try:
         ok, msg = await _check_credential(s, cred_id)
-    except (ValueError, httpx.HTTPError) as exc:
+    except (RuntimeError, ValueError, httpx.HTTPError) as exc:
         ok, msg = False, str(exc) or type(exc).__name__
     if extra:
         msg = f"{extra} · {msg}"

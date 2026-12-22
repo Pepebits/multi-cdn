@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- The 1 h pause after a switch from the terminal (`app.cli switch`) is kept: the running panel
+  could overwrite it with its own older state and undo the switch.
+- The origin firewall rejects an empty Fastly list (with `INCLUDE_FASTLY=1`) and keeps the current
+  rules, as it already did for Cloudflare and Gcore. Update the installed script to get this.
+- Adding or testing a credential and importing a domain show the error when the provider's API is
+  down, instead of a 500 page.
+- The backup CDN's edge IPs are checked at the same time, so one that does not answer no longer
+  delays a switch by the sum of every timeout.
+
 ## [0.5.1] - 2026-12-22
 
 ### Security

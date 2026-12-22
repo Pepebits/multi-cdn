@@ -93,7 +93,7 @@ async def importar(request: Request, cuenta: int | None = None, zone: str | None
             if ctx["zone"]:
                 ctx["records"] = await cf.list_web_records(token, zone)
     except (RuntimeError, httpx.HTTPError) as exc:
-        ctx["load_error"] = str(exc)
+        ctx["load_error"] = str(exc) or type(exc).__name__
     existing = {h.name for d in s.inventory.domains.values() for h in d.hostnames}
     return templates.TemplateResponse(request, "importar.html", _common(request, "dominios", existing=existing, **ctx))
 
@@ -111,10 +111,13 @@ async def importar_guardar(request: Request):
     zone_id = str(form.get("zone_id", ""))
     if not token or not zone_id:
         return _back(request.url_for("dominios"), error=tr("The credential or the zone is missing"))
-    zones = {z["id"]: z for z in await cf.list_zones(token)}
-    if zone_id not in zones:
-        return _back(request.url_for("importar"), error=tr("Zone not found in the account"))
-    records = {r["id"]: r for r in await cf.list_web_records(token, zone_id)}
+    try:
+        zones = {z["id"]: z for z in await cf.list_zones(token)}
+        if zone_id not in zones:
+            return _back(request.url_for("importar"), error=tr("Zone not found in the account"))
+        records = {r["id"]: r for r in await cf.list_web_records(token, zone_id)}
+    except (RuntimeError, httpx.HTTPError) as exc:
+        return _back(request.url_for("importar"), cuenta=cuenta, error=str(exc) or type(exc).__name__)
     chosen = [records[rid] for rid in form.getlist("record") if rid in records]
     if not chosen:
         return _back(request.url_for("importar"), cuenta=cuenta, zone=zone_id, error=tr("Select at least one record"))

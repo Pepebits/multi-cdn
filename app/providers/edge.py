@@ -66,14 +66,16 @@ async def edge_ipv4s(edge_host: str) -> list[str]:
         ips |= {str(i[4][0]) for i in await loop.getaddrinfo(edge_host, 443, family=socket.AF_INET, type=socket.SOCK_STREAM)}
     except OSError:
         pass
-    for ns in EDGE_RESOLVERS:
+
+    async def ask(ns: str) -> set[str]:
         resolver = dns.asyncresolver.Resolver(configure=False)
         resolver.nameservers, resolver.lifetime = [ns], 5
         try:
-            ips |= {r.address for r in await resolver.resolve(edge_host, "A")}
+            return {r.address for r in await resolver.resolve(edge_host, "A")}
         except dns.exception.DNSException:
-            pass
-    return sorted(ips)
+            return set()
+
+    return sorted(ips.union(*await asyncio.gather(*(ask(ns) for ns in EDGE_RESOLVERS))))
 
 
 async def probe_all_edges(edge_host: str, hostname: str, timeout: float = 15, *, cdn: str) -> tuple[bool, str]:
@@ -82,8 +84,12 @@ async def probe_all_edges(edge_host: str, hostname: str, timeout: float = 15, *,
     ips = await edge_ipv4s(edge_host)
     if not ips:
         return False, tn("{host}: the {cdn} edge {edge} does not resolve", host=hostname, cdn=cdn, edge=edge_host)
-    for ip in ips:
-        ok, detail = await probe_edge(ip, hostname, timeout, cdn=cdn)
+    # At once: during a block, each dead IP tried in turn would delay the switch by its timeout.
+    results = await asyncio.gather(*(probe_edge(ip, hostname, timeout, cdn=cdn) for ip in ips), return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+        ok, detail = result
         if not ok:
             return False, detail
     return True, tn("{host}: responds via {cdn} on {ips}", host=hostname, cdn=cdn, ips=", ".join(ips))

@@ -126,7 +126,9 @@ download() {
     jq -r '.addresses[]' "$tmp/fastly.json" | valid_v4 > "$tmp/fa4"
     jq -r '.ipv6_addresses[]' "$tmp/fastly.json" | valid_v6 > "$tmp/fa6"
   fi
-  for f in cf4 cf6 gc4 gc6; do
+  local lists=(cf4 cf6 gc4 gc6)
+  [[ $INCLUDE_FASTLY == 1 ]] && lists+=(fa4 fa6)
+  for f in "${lists[@]}"; do
     [[ -s $tmp/$f ]] || die "la lista $f ha llegado vacía: se mantienen las reglas actuales"
   done
   for x in $EXTRA_ALLOW_V4; do echo "$x"; done | valid_v4 > "$tmp/ex4"
