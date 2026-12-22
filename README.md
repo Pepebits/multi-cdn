@@ -30,7 +30,8 @@ time.
 - 🔁 **Leaves a failing backup**: with two backup CDNs prepared (Gcore and Fastly), a domain moves
   to the other one if the one serving it fails or gets blocked too.
 - 🔒 **Never exposes the origin**: a hostname is always proxied by Cloudflare or a CNAME to
-  the backup CDN. The code refuses any DNS change that would reveal your IP.
+  the backup CDN. The code refuses any DNS change that would reveal your IP, and you get a
+  warning if any other record of the zone, such as a forgotten subdomain, publishes it.
 - ☁️ **Backups ready in advance**: certificate, CDN resource and origin on Gcore, Fastly or both,
   prepared with one click and checked on every edge before a switch. Every 6 h it checks again
   that each backup could serve the domain (a drill without touching DNS), and every 5 min while

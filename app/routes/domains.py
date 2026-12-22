@@ -10,7 +10,7 @@ import httpx
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from .. import alerts
+from .. import alerts, zone_watch
 from ..engine import failover
 from ..engine.failover import SwitchFailed
 from ..backup_setup import RENEW_BEFORE, Job, fingerprint, origin_cdns, origin_secret, prepare_domain
@@ -158,6 +158,7 @@ async def dominio(request: Request, name: str):
         origin_header=origin_header_view(s, name),
         inventory_servers={sid: bool(srv.origin_ipv4) for sid, srv in s.inventory.servers.items()},
         tl=domain_timeline_view(s, name),
+        zone_leaks=s.zone_leaks.get(name, []), zone_accepted=zone_watch.accepted(s, name),
     ))
 
 
@@ -354,6 +355,24 @@ async def respaldo_comprobar(request: Request, name: str, provider: str):
                                       domain=name))
 
 
+@router.post("/dominios/{name}/zona/aceptar")
+async def zona_aceptar(request: Request, name: str, record: str = Form(...), accept: bool = Form(...)):
+    """A record that publishes the server's IP on purpose: stop warning about it, or warn again."""
+    s = _state(request)
+    _require_domain(s, name)
+    url = request.url_for("dominio", name=name)
+    if record not in {leak.key for leak in s.zone_leaks.get(name, [])}:
+        return _back(url, error=tr("That record no longer publishes the server's IP"))
+    keys = zone_watch.accepted(s, name)
+    zone_watch.set_accepted(s, name, keys | {record} if accept else keys - {record})
+    shown = zone_watch.names([record])
+    s.events.add(actor=_actor(request), kind="config", domain=name, summary=tn("{record}: accepted that it publishes the server's IP", record=shown)
+                 if accept else tn("{record}: watched again", record=shown))
+    zone_watch.evaluate(s, name)
+    return _back(url, "zona", ok=tr("{record}: accepted, there will be no more warnings", record=shown) if accept
+                 else tr("{record}: watched again", record=shown))
+
+
 @router.post("/dominios/{name}/respaldo/{provider}/primero")
 async def respaldo_primero(request: Request, name: str, provider: str):
     """This backup CDN is tried first from now on. Where the domain is served does not change."""
@@ -451,6 +470,7 @@ async def _delete_domain(request, s, name, domain, back, dns_action, delete_back
 
     s.store.delete_domain(name)
     s.engine.forget(name)
+    zone_watch.forget(s, name)
     prefixes = ["auto_not_ready", "flapping", "not_in_feed"]
     prefixes += [f"{p}_{what}" for p in backups.BACKUPS for what in ("ready", "serving")]
     for prefix in prefixes:

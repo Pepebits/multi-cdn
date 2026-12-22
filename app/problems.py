@@ -94,6 +94,11 @@ def _alert_items(state, now: datetime) -> list[Problem]:
             domain = state.inventory.domain_of(hostname)
             out.append(Problem(key, "error", tr("{hostname} resolves to the origin IP: the server is exposed",
                                                 hostname=hostname), since, _domain_href(domain), domain))
+        elif key.startswith("zone_exposed:"):
+            from .zone_watch import names
+            name = key.removeprefix("zone_exposed:")
+            out.append(Problem(key, "warn", tr("{domain}: other DNS records publish the server's IP: {records}", domain=name,
+                                               records=names(data["fp"].split("|"))), since, _domain_href(name, "#zona"), name))
         elif key == "calendar":
             out.append(Problem(key, "warn", tr("Match calendar unavailable: the preventive policy only uses the feed"),
                                since, "/ajustes/cambio#calendario", _settings("Automatic switching")))

@@ -177,8 +177,9 @@ async def list_zones(token: str) -> list[dict]:
     return [{"id": z["id"], "name": z["name"], "status": z["status"]} for z in body["result"]]
 
 
-async def list_web_records(token: str, zone_id: str) -> list[dict]:
-    """Registros A/AAAA/CNAME de la zona: candidatos a hostnames web."""
+async def list_records(token: str, zone_id: str) -> list[dict]:
+    """Every DNS record of the zone, as Cloudflare returns it (A/AAAA contents are origin IPs:
+    do not keep them)."""
     records: list[dict] = []
     async with httpx.AsyncClient(timeout=20) as client:
         page = 1
@@ -188,25 +189,31 @@ async def list_web_records(token: str, zone_id: str) -> list[dict]:
             body = _json(r)
             if not body.get("success"):
                 raise RuntimeError(f"Cloudflare: {body.get('errors')}")
-            for rec in body["result"]:
-                # Solo hostnames web: fuera _domainkey, _acme-challenge y demás nombres de servicio
-                if rec["type"] in ("A", "AAAA", "CNAME") and not any(lbl.startswith("_") for lbl in rec["name"].split(".")):
-                    tunnel = rec["type"] == "CNAME" and is_tunnel_target(rec["content"])
-                    records.append({
-                        "id": rec["id"], "name": rec["name"], "type": rec["type"],
-                        "proxied": rec.get("proxied", False),
-                        "origin_kind": "tunnel" if tunnel else ("ip" if rec["type"] in ("A", "AAAA") else "cname"),
-                        # el contenido de A/AAAA es la IP de origen: no se conserva
-                        "tunnel_target": rec["content"] if tunnel else None,
-                        "cname_target": rec["content"] if rec["type"] == "CNAME" and not tunnel else None,
-                        # registro actual apuntando a un CDN de respaldo (sin proxy): su clave, o None
-                        "backup": backups.by_target(rec["content"])
-                        if rec["type"] == "CNAME" and not rec.get("proxied") else None,
-                    })
+            records += body["result"]
             info = body.get("result_info", {})
             if page >= info.get("total_pages", 1):
-                break
+                return records
             page += 1
+
+
+async def list_web_records(token: str, zone_id: str) -> list[dict]:
+    """Registros A/AAAA/CNAME de la zona: candidatos a hostnames web."""
+    records: list[dict] = []
+    for rec in await list_records(token, zone_id):
+        # Solo hostnames web: fuera _domainkey, _acme-challenge y demás nombres de servicio
+        if rec["type"] in ("A", "AAAA", "CNAME") and not any(lbl.startswith("_") for lbl in rec["name"].split(".")):
+            tunnel = rec["type"] == "CNAME" and is_tunnel_target(rec["content"])
+            records.append({
+                "id": rec["id"], "name": rec["name"], "type": rec["type"],
+                "proxied": rec.get("proxied", False),
+                "origin_kind": "tunnel" if tunnel else ("ip" if rec["type"] in ("A", "AAAA") else "cname"),
+                # el contenido de A/AAAA es la IP de origen: no se conserva
+                "tunnel_target": rec["content"] if tunnel else None,
+                "cname_target": rec["content"] if rec["type"] == "CNAME" and not tunnel else None,
+                # registro actual apuntando a un CDN de respaldo (sin proxy): su clave, o None
+                "backup": backups.by_target(rec["content"])
+                if rec["type"] == "CNAME" and not rec.get("proxied") else None,
+            })
     return sorted(records, key=lambda x: (len(x["name"]), x["name"]))
 
 

@@ -32,6 +32,7 @@ if TYPE_CHECKING:  # solo para los tipos: importarlos de verdad crearía ciclos
     from .heartbeat import Beat
     from .origin_health import OriginHealth
     from .signals.dnscheck import Resolution
+    from .zone_watch import Leak
 
 
 @dataclass
@@ -78,6 +79,7 @@ class State:
     # (domain, backup CDN) -> (when, problem or None): last check that it could serve the domain
     # (tasks.check_backup_readiness)
     backup_ready: dict[tuple[str, str], tuple[datetime, str | None]] = field(default_factory=dict)
+    zone_leaks: dict[str, list[Leak]] = field(default_factory=dict)  # domain -> records that publish the origin IP
     feed_mode: str | None = None  # "fast" | "idle": feed polling mode, to log only its changes
 
     def __post_init__(self) -> None:

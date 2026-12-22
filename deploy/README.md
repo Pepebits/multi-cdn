@@ -200,6 +200,12 @@ domain's page, choose:
   *preventive* (also before LaLiga matches and during mass blocks) or *manual* (alerts only).
 - **Priority**: *critical* domains are protected first.
 
+The panel also reads the rest of the zone every 15 minutes. If another record publishes the
+server's IP (an unproxied `mail`, an old subdomain, an SPF with the address), it warns you and lists
+it on the domain page. Turn on its proxy in Cloudflare or, if it has to be public, **Accept** it
+there. A mail server on the same machine always reveals its IP: the firewall of step 9 is what
+protects it then.
+
 ## 7. Prepare each domain on a backup CDN
 
 In each domain's page, **Prepare on Gcore** (or **Prepare on Fastly**). The panel:
