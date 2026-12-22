@@ -40,6 +40,7 @@ BLOCK_MESSAGE = "telegram_block:"
 # actualización la lanza el usuario, que ya lo ve en el panel).
 NOTIFIED_CONFIG = (event_codes.BACKUP_PREPARED, event_codes.CERT_RENEWED, event_codes.WEEKLY_SUMMARY)
 ICON = {"switch": "🔀", "alert": "⚠️", "error": "❌", "auth": "🔐", "config": "✅"}
+ICON_BY_CODE = {event_codes.WEEKLY_SUMMARY: "📊", event_codes.BLOCK_END: "✅"}
 
 
 CHANNEL_SECRETS = {"telegram": ("telegram_token", "telegram_chat_id"), "email": ("smtp_url", "alert_email_to")}
@@ -67,7 +68,7 @@ def should_notify(event: dict) -> bool:
 def format_text(event: dict) -> tuple[str, str]:
     """Devuelve (asunto, cuerpo en texto plano)."""
     weekly = event.get("code") == event_codes.WEEKLY_SUMMARY
-    icon = "📊" if weekly else ICON.get(event["kind"], "ℹ️")
+    icon = ICON_BY_CODE.get(event.get("code") or "") or ICON.get(event["kind"], "ℹ️")
     title = f"{icon} {event.get('domain') or 'Multi-CDN'}: {event['summary']}"
     lines = [title]
     if event.get("transition"):
@@ -79,7 +80,7 @@ def format_text(event: dict) -> tuple[str, str]:
         return title[:150], "\n".join(lines)
     if event.get("signals"):
         lines.append(tn("Signals: {signals}", signals=" · ".join(event["signals"])))
-    lines.append(tn("By: {actor}", actor=event["actor"]))
+    lines.append(telegram.author(event))
     return title[:150], "\n".join(lines)
 
 
