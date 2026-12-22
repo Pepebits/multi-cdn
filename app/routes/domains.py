@@ -354,6 +354,22 @@ async def respaldo_comprobar(request: Request, name: str, provider: str):
                                       domain=name))
 
 
+@router.post("/dominios/{name}/respaldo/{provider}/primero")
+async def respaldo_primero(request: Request, name: str, provider: str):
+    """This backup CDN is tried first from now on. Where the domain is served does not change."""
+    s = _state(request)
+    _require_domain(s, name)
+    _backup_provider(provider)
+    cdn = backups.label(provider)
+    url = request.url_for("dominio", name=name)
+    if not s.inventory.domains[name].backup(provider):
+        return _back(url, provider, error=tr("Prepare the domain on {cdn} first", cdn=cdn))
+    s.store.set_first_backup(name, provider)
+    s.reload()
+    s.events.add(actor=_actor(request), kind="config", domain=name, summary=tn("{cdn} is now the first backup CDN", cdn=cdn))
+    return _back(url, "respaldo", ok=tr("{cdn} is now the first backup CDN", cdn=cdn))
+
+
 @router.post("/dominios/{name}/respaldo/{provider}/preparar")
 async def respaldo_preparar(request: Request, name: str, provider: str):
     s = _state(request)

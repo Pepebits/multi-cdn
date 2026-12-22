@@ -215,6 +215,10 @@ Both CDNs get the same certificate. Before preparing on Fastly, add it to the or
 regenerate the Caddy secrets file (step 9.4), which now includes Fastly's secret: until then
 the origin rejects Fastly with 403 and its edge check fails.
 
+With both prepared, automatic switching tries them in the order of the domain page (**Make first**, in
+its details, changes it). If the one serving the domain fails two checks in a row, 5 minutes apart, or its edge
+is blocked too, the domain moves to the other one.
+
 It takes a few minutes. The domain page then shows Gcore as **Prepared**. Your DNS has not changed:
 visitors still go through Cloudflare.
 

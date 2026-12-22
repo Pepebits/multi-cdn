@@ -254,6 +254,14 @@ class InventoryStore:
             for h in hostnames:
                 self._set_target(h, provider, target)
 
+    def set_first_backup(self, domain: str, provider: str) -> None:
+        """Try this backup CDN before the domain's others, which keep their order."""
+        rows = self.conn.execute("SELECT provider FROM domain_backups WHERE domain=? ORDER BY position, provider", (domain,))
+        order = sorted((r[0] for r in rows), key=lambda p: p != provider)
+        with self.conn:
+            self.conn.executemany("UPDATE domain_backups SET position=? WHERE domain=? AND provider=?",
+                                  [(i, domain, p) for i, p in enumerate(order)])
+
     def _set_target(self, hostname: str, provider: str, target: str | None) -> None:
         if provider == "gcore":
             self.conn.execute("UPDATE hostnames SET gcore_target=? WHERE name=?", (target, hostname))  # legacy

@@ -10,6 +10,9 @@ Cada ciclo (tras leer el feed de bloqueos o comprobar el DNS) decide por dominio
   - Volver a Cloudflare cuando lleva un tiempo sin ninguna de esas señales (configurable
     por prioridad en Ajustes → Cambio automático; ver DEFAULT_RETURN_AFTER).
 
+  - Pasar de un respaldo a otro si el que sirve el dominio falla (dos comprobaciones seguidas de
+    tasks.watch_backups) o su borde figura como bloqueado, y otro preparado sí puede servirlo.
+
 Salvaguardas:
   - Política «manual»: nunca cambia nada, solo avisa.
   - Feed caído o desactualizado: no decide nada (ni ir ni volver).
@@ -418,16 +421,19 @@ async def origin_rejects(state, cfg, provider: str) -> str | None:
     return None
 
 
-async def check_backup(state, name: str, provider: str) -> str | None:
+async def check_backup(state, name: str, provider: str, *, edge_only: bool = False) -> str | None:
     """None si el CDN de respaldo `provider` puede servir el dominio; si no, el motivo.
 
     Una sola IP del borde que falle veta el cambio a propósito: cualquier usuario puede recibir
-    cualquiera de ellas, y mandarlo a un borde roto es peor que seguir en Cloudflare."""
+    cualquiera de ellas, y mandarlo a un borde roto es peor que seguir en Cloudflare.
+
+    edge_only: skip what the CDN's API says of the resource. For the backup already serving the
+    domain, one that is still propagating an update is not a failure while its edge answers."""
     domain = state.inventory.domains[name]
     cdn = backups.label(provider)
     entry = domain.backup(provider)
     token = state.creds.secret(entry.credential if entry else None)
-    if token and entry and entry.resource_id:
+    if token and entry and entry.resource_id and not edge_only:
         try:
             status = await backups.adapter(provider).resource_status(token, entry.resource_id)
         except backups.ProviderError as exc:
@@ -555,9 +561,43 @@ def _on_backup(view, st, dry_run: bool) -> bool:
     return any(backups.is_backup(h.provider) for h in view.hosts if h.failover)
 
 
+def serving_backup(state, cfg) -> str | None:
+    """The backup CDN public DNS shows, or None while its record on Cloudflare already says
+    otherwise (a switch still propagating: there is nothing to judge yet)."""
+    for h in (h for h in cfg.hostnames if h.failover):
+        if (r := state.resolutions.get(h.name)) and backups.is_backup(r.provider):
+            live = state.cf_live.get(h.name)
+            return None if live and live.get("backup") != r.provider else r.provider
+    return None
+
+
+def backup_trouble(state, cfg, name: str, *, feed_ok: bool) -> tuple[str, str] | None:
+    """(backup serving the domain, why it should leave it), or None while there is no reason to.
+    Only the real DNS counts: a simulated switch is served by nobody."""
+    from ..origin_health import down_note
+    provider = serving_backup(state, cfg)
+    if provider is None or _simulated(state, name) or not [p for p in ready_backups(cfg) if p != provider]:
+        return None
+    if down_note(state, name):
+        return None  # the origin is down: no CDN could serve it
+    cdn = backups.label(provider)
+    if feed_ok and state.feed is not None:
+        ips = {ip for h in cfg.hostnames if h.failover and (r := state.resolutions.get(h.name))
+               and r.provider == provider for ip in r.ips}
+        isps = [label for isp, label in ISPS.items()
+                if any((s := state.feed.state(ip, isp)) and s.blocked for ip in ips)]
+        if isps:
+            return provider, tn("the {cdn} edge is blocked too ({blocked})", cdn=cdn, blocked=", ".join(isps))
+    # Confirmed by tasks.watch_backups: two failed checks in a row, already alerted.
+    key = f"{provider}_serving:{name}"
+    if (alerts.active(state, key).get(key) or {}).get("alerted"):
+        return provider, tn("{cdn} stopped serving it", cdn=cdn)
+    return None
+
+
 @dataclass
 class Decision:
-    action: str  # switch | return | none
+    action: str  # switch | move (to another backup) | return | none
     reasons: list[str]
 
 
@@ -630,6 +670,8 @@ async def evaluate(state, now: datetime | None = None, on_switched=None) -> None
             match = calendar.active(now, match_lead(state, cfg.priority)) if calendar else None
             decision = decide(view, cfg, st, dry_run=state.dry_run, mass=mass, now=now, match=match, feed_ok=feed_ok,
                               wait=return_after(state, cfg.priority))
+            if decision.action == "none" and (trouble := backup_trouble(state, cfg, view.name, feed_ok=feed_ok)):
+                decision = Decision("move", [trouble[1]])
             if decision.action == "none" and st.error_code:
                 st.last_error = st.error_code = None  # ya no hace falta cambiar: el próximo fallo vuelve a avisar
             if decision.action == "none" and not _on_backup(view, st, state.dry_run):
@@ -691,8 +733,14 @@ async def _act(state, view, cfg, st: DomainState, decision: Decision, now: datet
         """Tras la comprobación del respaldo (segundos): ¿sigue el dominio y no lo han pausado?"""
         return name in state.inventory.domains and not state.engine.held_now(name, now)
 
-    if decision.action == "switch":
-        candidates = ready_backups(cfg)
+    source = "cloudflare"
+    if decision.action == "move":
+        source = serving_backup(state, cfg) or backup_in_use(state, cfg, name)
+        if await check_backup(state, name, source, edge_only=True) is None:
+            return  # it recovered since its last watch
+    stays = backups.label(source)
+    if decision.action in ("switch", "move"):
+        candidates = [p for p in ready_backups(cfg) if p != source]
         if not candidates:
             return fail("not_prepared", tn("Automatic switch not possible: the domain is not prepared on any backup CDN. "
                                            "Stays on Cloudflare"))
@@ -706,8 +754,8 @@ async def _act(state, view, cfg, st: DomainState, decision: Decision, now: datet
             problems.append(f"{backups.label(provider)}: {problem}" if len(candidates) > 1 else problem)
         if target is None:
             from ..origin_health import down_note
-            return fail("backup_check", tn("Automatic switch cancelled: {problem}{note}. Stays on Cloudflare",
-                                           problem="; ".join(problems), note=down_note(state, name)))
+            return fail("backup_check", tn("Automatic switch cancelled: {problem}{note}. Stays on {cdn}",
+                                           problem="; ".join(problems), note=down_note(state, name), cdn=stays))
         if not still_wanted():
             return
         cdn = backups.label(target)
@@ -721,7 +769,7 @@ async def _act(state, view, cfg, st: DomainState, decision: Decision, now: datet
         reasons = "; ".join(decision.reasons)
         if problems:  # an earlier backup failed its check: say why this one was used
             reasons = tn("{reasons} (not {skipped})", reasons=reasons, skipped="; ".join(problems))
-        transition, summary = (backups.transition_between("cloudflare", target),
+        transition, summary = (backups.transition_between(source, target),
                                tn("Automatic switch to {cdn}: {reasons}", cdn=cdn, reasons=reasons))
     else:
         target = "cloudflare"

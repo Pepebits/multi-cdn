@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Automatic move from one backup CDN to another.** If the backup serving a domain fails two
+  checks in a row (every 5 min) or its edge IPs appear in the block feed, the engine moves the
+  domain to the next prepared backup that passes its checks. It does nothing if the origin itself
+  is down, and stays (and says so) if no other backup works. The usual 15 min between switches apply.
+- "Make first" on the domain page (in the backup's details): choose which backup CDN is tried first.
+
 ### Fixed
 - The 1 h pause after a switch from the terminal (`app.cli switch`) is kept: the running panel
   could overwrite it with its own older state and undo the switch.
