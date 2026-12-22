@@ -6,7 +6,7 @@
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/Pepebits/multi-cdn"></a>
 </p>
 
-🛡️ Keeps your sites online during Cloudflare IP blocks by failing over to Gcore,
+🛡️ Keeps your sites online during Cloudflare IP blocks by failing over to Gcore or Fastly,
 **without ever publishing your server's IP**.
 
 ## 🤔 Why
@@ -30,10 +30,11 @@ time.
 - 🔁 **Leaves a failing backup**: with two backup CDNs prepared (Gcore and Fastly), a domain moves
   to the other one if the one serving it fails or gets blocked too.
 - 🔒 **Never exposes the origin**: a hostname is always proxied by Cloudflare or a CNAME to
-  Gcore. The code refuses any DNS change that would reveal your IP.
-- ☁️ **Gcore ready in advance**: certificate, CDN resource and origin, prepared with one
-  click and checked on every edge before a switch. Every 6 h it checks again that Gcore could
-  serve each domain (a drill without touching DNS), and every 5 min while Gcore is serving.
+  the backup CDN. The code refuses any DNS change that would reveal your IP.
+- ☁️ **Backups ready in advance**: certificate, CDN resource and origin on Gcore, Fastly or both,
+  prepared with one click and checked on every edge before a switch. Every 6 h it checks again
+  that each backup could serve the domain (a drill without touching DNS), and every 5 min while
+  one is serving it. You choose which is tried first.
 - 🛡️ **Does not trust a broken feed**: an empty or reshaped block feed is rejected instead of
   being read as "no blocks", so a domain never goes back to Cloudflare in the middle of a block.
 - 🧱 **Origin firewall**: only the CDNs can reach ports 80/443, plus a secret header so
@@ -56,7 +57,7 @@ time.
 
 You need a Linux server with Docker (Compose 2.24 or later) and `python3`, a normal user with
 access to Docker (the panel runs as that user), your domains on Cloudflare, and a free
-[Gcore](https://gcore.com) account. Nothing touches your DNS until the last step.
+account on [Gcore](https://gcore.com), [Fastly](https://www.fastly.com) or both. Nothing touches your DNS until the last step.
 
 **1️⃣ Install** on your server:
 
@@ -99,10 +100,10 @@ Then go to <http://localhost:8765> and sign in.
 
 **6️⃣ Follow the checklist** on the panel's overview 📋:
 
-1. Connect Cloudflare and Gcore (API tokens)
+1. Connect Cloudflare and a backup CDN: Gcore, Fastly or both (API tokens)
 2. Add your origin server
 3. Import your domains
-4. Prepare each domain on Gcore
+4. Prepare each domain on its backup CDNs
 5. Set up Telegram or email alerts
 
 **7️⃣ Protect your server** with the firewall and Caddy snippets in
@@ -126,7 +127,7 @@ Switch from the server's terminal, with the same safeguards as the panel:
 
 ```bash
 docker compose exec panel python -m app.cli status                    # where each domain is
-docker compose exec panel python -m app.cli switch example.com gcore  # or: cloudflare
+docker compose exec panel python -m app.cli switch example.com gcore  # or: fastly, cloudflare
 ```
 
 If the server itself is down, switch by hand in the Cloudflare dashboard with the **emergency
