@@ -8,7 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 - Telegram alerts show their time in your phone's time zone and fold the DNS changes.
-- The end of a block is sent as a reply to the message that said it started.
+- The end of a block is sent as a reply to the message that said it started, with ✅ instead of ⚠️.
+- Alerts say "Automatic" instead of "By: auto".
 - The weekly summary arrives by Telegram as a table, and without sound, like certificate renewals.
 
 ### Fixed

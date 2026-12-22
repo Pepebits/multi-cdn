@@ -55,9 +55,10 @@ def test_message_has_the_local_time_and_the_dns_changes_folded():
     text = telegram.format_message(ev("switch", signals=["Movistar: bloqueada"], transition="CF → GCORE",
                                       dns_diff=[["example.com", "Cloudflare", "CNAME <x>"]]), "🔀 example.com: Cambio")
     assert text.startswith("<b>🔀 example.com: Cambio</b>\n") and "Movistar: bloqueada" in text
-    assert "<blockquote expandable>example.com: Cloudflare → CNAME &lt;x&gt;</blockquote>" in text
+    assert "\n\n<blockquote expandable>example.com: Cloudflare → CNAME &lt;x&gt;</blockquote>\n\n<i>" in text
+    assert "\n\n\n" not in text
     unix = int(datetime(2026, 12, 22, 23, 20, tzinfo=UTC).timestamp())
-    assert f'<tg-time unix="{unix}" format="Dt">' in text and "23:20 UTC</tg-time>" in text
+    assert f'<tg-time unix="{unix}" format="dt">' in text and "23:20 UTC</tg-time>" in text
     Parsed(text)
 
 
@@ -93,6 +94,13 @@ def test_only_alerts_with_nothing_to_do_are_silent():
                   ev("switch"), ev("error"), ev(code=START), ev(code=END)):
         asyncio.run(n.send(event))
     assert [c.get("disable_notification", False) for _, c in bot.calls] == [True, True, False, False, False, False]
+
+
+def test_the_end_of_a_block_is_good_news_and_the_author_reads_well():
+    text = lambda event: notifier.format_text(event)[1]
+    assert text(ev(code=START)).startswith("⚠️") and text(ev(code=END)).startswith("✅")
+    assert text(ev()).endswith("\nAutomático") and text(ev(actor="ana")).endswith("\nPor: ana")
+    assert "</tg-time> · Automático</i>" in telegram.format_message(ev(), "x")
 
 
 def _notify(n, event):

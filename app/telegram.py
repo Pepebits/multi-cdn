@@ -53,9 +53,13 @@ def _time(event: dict) -> datetime:
         return datetime.now(UTC)
 
 
+def author(event: dict) -> str:
+    return tn("Automatic") if event["actor"] == "auto" else tn("By: {actor}", actor=event["actor"])
+
+
 def format_message(event: dict, title: str) -> str:
     """The alert in Telegram's HTML. Texts are cut before adding the tags, never after: a message
-    with a tag left open is refused."""
+    with a tag left open is refused. A blank line sets apart the DNS changes and the footer."""
     parts = [f"<b>{html.escape(cut(title, TITLE_LIMIT))}</b>"]
     if event.get("transition"):
         parts.append(html.escape(cut(tn("Switch: {transition}", transition=event["transition"]), 200)))
@@ -67,10 +71,10 @@ def format_message(event: dict, title: str) -> str:
         parts.append(html.escape(text))
     changes = "\n".join(f"{host}: {before} → {after}" for host, before, after in event.get("dns_diff") or [])
     if changes and left > 0:
-        parts.append(f"<blockquote expandable>{html.escape(cut(changes, left))}</blockquote>")
+        parts.append(f"\n<blockquote expandable>{html.escape(cut(changes, left))}</blockquote>")
     when = _time(event)
-    by = "" if weekly else f' · {html.escape(cut(tn("By: {actor}", actor=event["actor"]), 100))}'
-    parts.append(f'<i><tg-time unix="{int(when.timestamp())}" format="Dt">{format_when(when, notify_lang())}</tg-time>{by}</i>')
+    by = "" if weekly else f' · {html.escape(cut(author(event), 100))}'
+    parts.append(f'\n<i><tg-time unix="{int(when.timestamp())}" format="dt">{format_when(when, notify_lang())}</tg-time>{by}</i>')
     return "\n".join(parts)
 
 
