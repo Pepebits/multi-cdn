@@ -1,7 +1,7 @@
 # Deployment guide
 
-This guide takes you from an empty server to a panel that switches your domains to Gcore
-during a block, step by step. Do the steps in order: until the last one, **nothing touches
+This guide takes you from an empty server to a panel that switches your domains to a
+backup CDN (Gcore, Fastly or both) during a block, step by step. Do the steps in order: until the last one, **nothing touches
 your DNS** (the panel starts in dry run and only simulates changes).
 
 | Step | What | Where | Time |
@@ -9,16 +9,16 @@ your DNS** (the panel starts in dry run and only simulates changes).
 | [1](#1-install-the-panel) | Install the panel | Server terminal | 5 min |
 | [2](#2-create-your-user) | Create your user | Server terminal | 2 min |
 | [3](#3-open-the-panel) | Open the panel through an SSH tunnel | Your computer | 2 min |
-| [4](#4-connect-cloudflare-and-gcore) | Connect Cloudflare and Gcore | Panel | 10 min |
+| [4](#4-connect-cloudflare-and-your-backup-cdns) | Connect Cloudflare and your backup CDNs | Panel | 10 min |
 | [5](#5-add-your-origin-server) | Add your origin server | Panel | 2 min |
 | [6](#6-import-your-domains) | Import your domains | Panel | 5 min |
-| [7](#7-prepare-each-domain-on-gcore) | Prepare each domain on Gcore | Panel | 5 min per domain |
+| [7](#7-prepare-each-domain-on-a-backup-cdn) | Prepare each domain on a backup CDN | Panel | 5 min per domain |
 | [8](#8-set-up-alerts) | Set up alerts | Panel | 10 min |
 | [9](#9-protect-the-origin) | Protect the origin (firewall and Caddy) | Server terminal | 30 min |
 | [10](#10-go-live) | Go live | Server terminal | 2 min |
 
 **You need:** a Linux server with Docker and the compose plugin, your domains on Cloudflare
-(proxied), a free [Gcore](https://gcore.com) account, and SSH access to the server. The
+(proxied), a free account on [Gcore](https://gcore.com), [Fastly](https://www.fastly.com) or both, and SSH access to the server. The
 examples use `/var/www/multi-cdn`; any folder works.
 
 > ⚠️ **Never publish the panel through Cloudflare or any CDN it controls.** During a block those
@@ -170,7 +170,7 @@ account.
 **Gcore.** In the Gcore portal, *Profile → API tokens → Create token*, permanent, with the
 *Administrators* or *Engineers* role (it creates origins, certificates and CDN resources). The
 panel checks it when you save it. The free plan includes 1 TB of
-traffic a month and up to 30 CDN resources; the panel tracks both in *Statistics*.
+traffic a month and up to 30 CDN resources; the panel tracks both in *Settings → Plans and usage*.
 
 **Fastly** (optional second backup). In Fastly, *Account → API tokens → Create automation
 token* with the *Engineer* role and *TLS management*, scope *Global* over *All services* (the
@@ -178,8 +178,8 @@ panel creates one service per domain and uploads its certificate). The free plan
 100 GB of traffic a month and 5 TLS domains (each hostname counts). WebSockets do not go
 through Fastly.
 
-A domain can use both: they are tried in the order they were prepared, so if the first one
-fails its check during a block, the engine switches to the next.
+A domain can use both: they are tried in the order of its page (at first, the order they were
+prepared), so if the first one fails its check during a block, the engine switches to the next.
 
 ## 5. Add your origin server
 
@@ -219,7 +219,7 @@ With both prepared, automatic switching tries them in the order of the domain pa
 its details, changes it). If the one serving the domain fails two checks in a row, 5 minutes apart, or its edge
 is blocked too, the domain moves to the other one.
 
-It takes a few minutes. The domain page then shows Gcore as **Prepared**. Your DNS has not changed:
+It takes a few minutes. The domain page then shows that CDN as **Prepared**. Your DNS has not changed:
 visitors still go through Cloudflare.
 
 > 💡 Test a full switch in dry run: *Switch to Gcore* on a domain records what it would change
@@ -341,8 +341,8 @@ nftables rules do not survive a reboot, and the timer can take up to half an hou
 Check it after the next reboot with `systemctl status multicdn-firewall-boot` and
 `sudo multicdn-firewall.sh status`.
 
-The ranges refresh every 24 hours, right before each switch to Gcore and every hour while a
-domain is served by Gcore. A failed or suspicious download (empty, or less than half the
+The ranges refresh every 24 hours, right before each switch to a backup CDN and every hour while a
+domain is served by one. A failed or suspicious download (empty, or less than half the
 previous list) keeps the previous rules; Caddy only reloads when the ranges change and the
 config validates. *Settings → Servers* shows the firewall status and alerts if it stops
 updating. To undo everything: `sudo multicdn-firewall.sh remove`.
@@ -504,6 +504,13 @@ cd /var/www/multi-cdn && git pull && deploy/install.sh
 it on the server; `deploy/install.sh --build` builds it from your clone (a fork, local changes).
 To take the image from Docker Hub instead of ghcr.io, set `MULTICDN_IMAGE=pepebits/multi-cdn` in
 `.env`.
+
+The firewall script is installed apart from the panel, so updating does not change it. When the
+[changelog](../CHANGELOG.md) says it has a fix, install it again and apply it:
+
+```bash
+sudo install -m 755 deploy/firewall/multicdn-firewall.sh /usr/local/sbin/ && sudo multicdn-firewall.sh apply
+```
 
 **Pin or roll back** a version: set `MULTICDN_VERSION=0.3.5` (any published release) in `.env`
 and run `docker compose up -d`. Without it the panel follows `latest`. A database backup is

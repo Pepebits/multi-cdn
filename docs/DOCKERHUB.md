@@ -1,16 +1,17 @@
 # multi-cdn
 
-Keeps sites online during Cloudflare IP blocks by failing over to Gcore, without
-exposing the origin.
+Keeps sites online during Cloudflare IP blocks by failing over to Gcore or Fastly,
+without exposing the origin.
 
 In Spain, ISPs block ranges of Cloudflare IPs by court order during LaLiga matches,
 taking unrelated sites down with them. multi-cdn watches the public block feed and
-the match calendar, moves each domain's DNS to Gcore before or when its Cloudflare
-IPs are blocked, and moves it back once the block is over. A hostname is only ever
+the match calendar, moves each domain's DNS to a backup CDN before or when
+its Cloudflare IPs are blocked, and moves it back once the block is over. With both
+backups prepared, a domain leaves the one serving it if that one fails or is blocked too. A hostname is only ever
 proxied by Cloudflare or a CNAME to the backup CDN: the origin IP is never published.
 
 It ships as a private panel (login with password + TOTP) plus the controller that
-does the switching, Gcore preparation (certificates included) and alerts. The panel
+does the switching, backup CDN preparation (certificates included) and alerts. The panel
 is in English and Spanish.
 
 ## Run

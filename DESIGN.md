@@ -142,7 +142,7 @@ spacing:
 
 ## Brand & Style
 
-Internal operations panel for a multi-CDN failover controller (Cloudflare primary, Gcore backup). It reuses the TapBits neo-brutalist visual language: bone canvas, 2px ink borders, hard zero-blur offset shadows, yellow primary actions, teal confirmations, square red status dots. The panel must be readable at a glance during a live football match, when Spanish ISPs block Cloudflare IPs, on desktop and on a phone.
+Internal operations panel for a multi-CDN failover controller (Cloudflare primary, Gcore and Fastly as backups). It reuses the TapBits neo-brutalist visual language: bone canvas, 2px ink borders, hard zero-blur offset shadows, yellow primary actions, teal confirmations, square red status dots. The panel must be readable at a glance during a live football match, when Spanish ISPs block Cloudflare IPs, on desktop and on a phone.
 
 Tone: assertive, mechanical, trustworthy. No gradients, no glassmorphism, no soft shadows. Interface language: English (source) and Spanish, chosen per browser in the footer; history and alerts use their own language (Settings → Notifications).
 
@@ -151,7 +151,7 @@ Tone: assertive, mechanical, trustworthy. No gradients, no glassmorphism, no sof
 - **Bone `#fcf9f8`**: page canvas. **White** for cards.
 - **Ink `#1c1b1b`**: text, top bar, 2px borders, hard shadows.
 - **Teal `#00c2ba`** = NORMAL: domain served by Cloudflare, checks OK, certificate valid. Text on teal is Ink.
-- **Yellow `#fdd400`** = BACKUP ACTIVE / primary actions: domain served by Gcore, "Cambiar a Gcore" button, active match window, mass-block warning. Text on yellow is Ink. Never for "you are here": the current menu item, breadcrumb, tab, period, theme and language are Ink and white, inverted.
+- **Yellow `#fdd400`** = BACKUP ACTIVE / primary actions: domain served by a backup CDN, main button of a form, active match window, mass-block warning. Text on yellow is Ink. Never for "you are here": the current menu item, breadcrumb, tab, period, theme and language are Ink and white, inverted.
 - **Primary Red `#bb0018`** = BLOCKED / ERROR: IP blocked by ISPs, failed switch, origin down, expiring certificate. Used for status pills and destructive buttons, never body text.
 - **Electric Red `#ff3e3e`**: only the 8x8 square "live" dot next to real-time data (feed freshness, live match).
 - **Ink-grey `#605e5e` on `#e6e1e1`** = MANUAL / MAINTENANCE: automation paused.
@@ -166,7 +166,7 @@ Every status is shown with color + text label + icon, never color alone.
 
 ## Layout
 
-- Desktop: left sidebar (Overview, Domains, Statistics, History, Settings) in Ink with bone text; content area with 32px margins, 12-column grid, 24px gutters. Settings has six tabs in setup order: Provider accounts, Servers, Notifications, Automatic switching, System, My account; the page title is "Settings · <tab>".
+- Desktop: left sidebar (Overview, Domains, Statistics, History, Settings) in Ink with bone text; content area with 32px margins, 12-column grid, 24px gutters. Settings has seven tabs in setup order, in one row that scrolls on a phone with the open one in view: Provider accounts, Plans and usage, Servers, Notifications, Automatic switching, System, My account; the page title is "Settings · <tab>".
 - Mobile: top app bar in Ink + bottom navigation; single-column cards; 16px margins; touch targets >= 48px.
 - Strict 4/8px spacing rhythm.
 
@@ -179,11 +179,13 @@ Every status is shown with color + text label + icon, never color alone.
 
 ## Components
 
-- **Domain status card**: domain name (Hanken), priority tag (CRÍTICA / MEDIA / BAJA), big status pill (CLOUDFLARE / GCORE / BLOQUEADO / MANUAL), active CDN, last change (mono timestamp + reason), mini grid of 5 ISPs (Movistar, Vodafone, Orange, Digi, MásMóvil) each as a small square tile teal (libre) or red (bloqueado), and action buttons.
+- **Domain status card** (overview): only for a domain with a problem (blocked while on Cloudflare, exposed, half switched, automatic switching held), before the rest: name (Hanken), policy, priority tag, big status block, planned switch, ISP states and a white "View details" button. Hostnames are listed only when they are not all on the same CDN.
+- **Domain row** (overview): one line for a domain that is fine or already on a backup CDN: name, policy, number of hostnames and status pill.
+- **Charts**: on a phone they keep their size and scroll inside their frame, which takes keyboard focus; row names and axis values (`c-stick`) stay in view.
 - **ISP matrix**: table rows = Cloudflare IPs of the domain (mono), columns = 5 ISPs, cells teal/red with mono label.
 - **Switch confirmation modal**: bone background, 6px hard shadow, explains the DNS change (before -> after in mono), requires typing the domain name to confirm.
 - **Audit timeline**: vertical list, each entry with mono timestamp, actor (AUTO / usuario), signals that triggered it, DNS diff.
-- **Match banner**: full-width yellow banner when a match window is active, with red live dot and countdown in mono.
+- **Mass-block banner**: full-width yellow banner while a mass block lasts, with the number of blocked Cloudflare IPs; one line on a phone, without the live dot.
 - **Primary button** yellow; **secondary** white; **confirm/healthy** teal; **destructive** white with red border.
 - **Settings card**: head (icon + title, status pill at the right) · the save message of that card (`m.card_flash`: a save returns to `?card=<id>#<id>` and the message shows inside the card, not at the top of the page) · body with a one-line intro (`card__intro`) and the fields (`form-inline card__fields` or `form-grid`) · footer `card__foot actions-end` with the actions at the right (secondary, test, primary last) and, at the left, the secondary help folded as `m.more(id, text)` ("ⓘ More info"). Commands, environment variables, files and headers go in `<code>`. Help shows once per card, linked to its field with `aria-describedby`. No inline `style` in settings: utility classes (`flush`).
 - **Secrets**: never shown again once saved: a "Configured" pill with a hint (`····abcd`, `···.10` for the origin IP, scheme and host for a DSN). An empty field keeps the current value; removing it is a separate action. Each one says where it comes from ("From config/secrets.env or the environment · imported …" / "Saved in the panel · …") and whether `config/secrets.env` agrees.
