@@ -72,6 +72,11 @@ class State:
     engine_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     calendar_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    cf_tried_at: dict[str, datetime] = field(default_factory=dict)  # domain -> last read of its zone, good or not
+    cf_failing_since: dict[str, datetime] = field(default_factory=dict)  # domain -> first of the failed reads in a row
+    cf_read_for: dict[str, tuple] = field(default_factory=dict)  # domain -> the configuration its last read was for
+    cf_moved: set[str] = field(default_factory=set)  # domains whose public DNS no longer matches the last read
+    cf_dns: dict[str, tuple] = field(default_factory=dict)  # domain -> who served each hostname in the last DNS check
     cf_ok_at: dict[str, datetime] = field(default_factory=dict)  # dominio -> última lectura correcta de Cloudflare
     feed_etag: str | None = None  # ETag of the last feed read (conditional GET)
     # domain -> (CDN it should resolve to, hostnames switched, when): until public DNS shows it

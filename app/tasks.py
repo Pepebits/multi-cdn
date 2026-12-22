@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 
-from . import alerts, error_reporting, event_codes, i18n
+from . import alerts, error_reporting, event_codes, i18n, zone_watch
 from .engine import failover
 from .i18n import tn, tnn
 from .providers import backups
@@ -42,7 +42,10 @@ FEED_FAST_MASS = 10     # Cloudflare IPs blocked at ≥3 ISPs that already count
 FEED_DOWN_AFTER = timedelta(seconds=90)    # second failure in a row
 CF_READ_AFTER = timedelta(minutes=8)
 DNS_INTERVAL = 60
-CF_SYNC_INTERVAL = 300
+CF_SYNC_INTERVAL = 60   # only checks which zones are due: most rounds do not call Cloudflare
+CLOUDFLARE_INTERVAL_OPTIONS = (3600, 6 * 3600, 12 * 3600, 24 * 3600)  # Settings → Automatic switching
+CF_RETRY = timedelta(minutes=5)       # after a failed read, until it alerts
+CF_RETRY_SLOW = timedelta(hours=1)    # once alerted
 PRUNE_INTERVAL = 6 * 3600
 RENEW_INTERVAL = 24 * 3600
 CALENDAR_INTERVAL = 3600  # only checks: each source is asked when its own period is due
@@ -211,7 +214,7 @@ async def run_engine(state: State) -> None:
         def recheck(domain: str, target: str, hostnames: list[str]):
             expect_dns(state, domain, target, hostnames)
             if os.environ.get("MULTICDN_OFFLINE") != "1":
-                spawn(recheck_dns_soon(state))
+                spawn(recheck_dns_soon(state, domain))
         await failover.evaluate(state, on_switched=recheck)
 
 
@@ -348,6 +351,7 @@ async def refresh_dns(state: State) -> None:
     await ensure_cf_ranges(state)
     hostnames = [h.name for d in state.inventory.domains.values() for h in d.hostnames]
     state.resolutions = await dnscheck.resolve_all(hostnames, state.cf_ranges, state.inventory.origin_ips)
+    note_dns_moves(state)
     apply_cf_live(state)
     state.dns_checked_at = datetime.now(UTC)
     for name, domain in state.inventory.domains.items():
@@ -378,19 +382,83 @@ def check_exposure(state: State, now: datetime | None = None) -> None:
                 domain=state.inventory.domain_of(res.hostname), now=now)
 
 
-async def refresh_cloudflare(state: State, alert: bool = True) -> None:
+def note_dns_moves(state: State) -> None:
+    """Public DNS is checked every minute without calling Cloudflare: when it changes to something
+    the last read of the zone does not explain (a change made by hand), that zone is read again."""
+    for name, domain in state.inventory.domains.items():
+        now = {h.name: r.provider for h in domain.hostnames
+               if (r := state.resolutions.get(h.name)) and r.provider != "unresolved"}
+        before = dict(state.cf_dns.get(name, ()))
+        state.cf_dns[name] = tuple((before | now).items())
+        for host, provider in now.items():
+            live = state.cf_live.get(host)
+            if live is None or before.get(host, provider) == provider:
+                continue
+            explained = {"cloudflare": not live["to_backup"], "other": live["to_backup"]}  # other: a flattened apex
+            if not explained.get(provider, live.get("backup") == provider):
+                state.cf_moved.add(name)
+
+
+def _read_for(state: State, name: str) -> tuple:
+    """What a read of the zone depends on: if any of it changes, the last one no longer counts."""
+    d = state.inventory.domains[name]
+    return (d.cloudflare_credential, d.zone_id, tuple(sorted((h.name, h.failover) for h in d.hostnames)),
+            tuple(sorted(state.inventory.origin_ips)))
+
+
+def cloudflare_due(state: State, now: datetime | None = None) -> set[str]:
+    """The domains whose zone has to be read now: on the interval of Settings, or before it if its
+    configuration changed, public DNS shows an unknown change or the last read failed."""
+    now = now or datetime.now(UTC)
+    interval = timedelta(seconds=state.events.get_setting("cloudflare_interval"))
+    alerted = {key for key, data in alerts.active(state, "cf_read:").items() if data["alerted"]}
+    due = set()
+    for name, domain in state.inventory.domains.items():
+        if not domain.zone_id or not state.creds.secret(domain.cloudflare_credential):
+            continue
+        wait = interval
+        if name in state.cf_sync_errors:
+            wait = CF_RETRY_SLOW if f"cf_read:{domain.cloudflare_credential}" in alerted else CF_RETRY
+        elif name in state.cf_moved:
+            wait = CF_RETRY
+        tried = state.cf_tried_at.get(name)
+        if tried is None or now - tried >= wait or state.cf_read_for.get(name) != _read_for(state, name):
+            due.add(name)
+    return due
+
+
+async def sync_cloudflare(state: State) -> None:
+    """Every minute: reads only the zones that are due (cloudflare_due), usually none."""
+    if due := cloudflare_due(state):
+        await refresh_cloudflare(state, only=due)
+        return
+    state.cf_sync_at = datetime.now(UTC)  # the loop is alive (heartbeat.liveness)
+    if state.cf_sync_errors or alerts.active(state, "cf_read:"):
+        check_cloudflare_read(state)
+
+
+async def refresh_cloudflare(state: State, alert: bool = True, only: set[str] | None = None) -> None:
     """Lee los registros reales en Cloudflare (tipo, proxy, túnel) de los dominios con credencial.
+    One request per zone (per 100 records) serves both this and the zone watch.
     alert=False: no alerts (the terminal, app.cli, reads too; only the panel alerts)."""
     changed = False
-    for name, domain in state.inventory.domains.items():
+    zones: dict[tuple, list[dict]] = {}
+    for name, domain in list(state.inventory.domains.items()):
         token = state.creds.secret(domain.cloudflare_credential)
-        if not token or not domain.zone_id:
+        if not token or not domain.zone_id or (only is not None and name not in only):
             continue
+        # Before asking, so that another task does not ask for the same.
+        state.cf_tried_at[name], state.cf_read_for[name] = datetime.now(UTC), _read_for(state, name)
+        zone_key = (domain.cloudflare_credential, domain.zone_id)
         try:
-            listed = await cf.list_web_records(token, domain.zone_id)
+            if zone_key not in zones:
+                zones[zone_key] = await cf.list_records(token, domain.zone_id)
+            listed = cf.web_records(zones[zone_key])
             records = {r["name"]: r for r in listed}
             state.cf_sync_errors.pop(name, None)
             state.cf_outage.discard(name)
+            state.cf_failing_since.pop(name, None)
+            state.cf_moved.discard(name)
             # A + AAAA (o varios A) en un hostname que conmuta: Cloudflare no deja convertir uno en
             # CNAME mientras existan los otros, así que el cambio a un respaldo fallaría en pleno bloqueo.
             counts = Counter(r["name"] for r in listed)
@@ -399,6 +467,7 @@ async def refresh_cloudflare(state: State, alert: bool = True) -> None:
             state.cf_ok_at[name] = datetime.now(UTC)
         except (RuntimeError, ValueError, httpx.HTTPError) as exc:  # ValueError: a 5xx HTML page, not JSON
             state.cf_sync_errors[name] = error_reporting.scrub_origin(str(exc) or type(exc).__name__)[:200]
+            state.cf_failing_since.setdefault(name, datetime.now(UTC))
             if isinstance(exc, (cf.CloudflareUnavailable, httpx.TransportError)):
                 state.cf_outage.add(name)
             else:
@@ -413,6 +482,8 @@ async def refresh_cloudflare(state: State, alert: bool = True) -> None:
             if r and r["proxied"] and (r["id"], r["origin_kind"], r["tunnel_target"], r["cname_target"]) != (
                     h.cloudflare_record_id, h.origin_kind, h.tunnel_target, h.cname_target):
                 changed |= state.store.set_cloudflare_record(h.name, r["id"], r["origin_kind"], r["tunnel_target"], r["cname_target"])
+        if alert:
+            zone_watch.review(state, name, zones[zone_key])
     state.cf_sync_at = datetime.now(UTC)
     apply_cf_live(state)
     if changed:
@@ -539,12 +610,14 @@ async def _loop(interval: float | Callable[[], float], fn: Callable[..., Awaitab
         await asyncio.sleep(wait)
 
 
-async def recheck_dns_soon(state: State) -> None:
-    """Tras un cambio de CDN, comprobar el DNS público enseguida y unas cuantas veces más."""
-    for delay in (10, 20, 30, 60):
+async def recheck_dns_soon(state: State, name: str) -> None:
+    """Tras un cambio de CDN, comprobar el DNS público enseguida y unas cuantas veces más. Its zone
+    on Cloudflare is read once: the record is already the new one."""
+    for n, delay in enumerate((10, 20, 30, 60)):
         await asyncio.sleep(delay)
         try:
-            await refresh_cloudflare(state)
+            if n == 0:
+                await refresh_cloudflare(state, only={name})
             await refresh_dns(state)
         except Exception:
             log.exception("DNS re-check after a switch failed")

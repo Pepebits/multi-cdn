@@ -197,9 +197,13 @@ async def list_records(token: str, zone_id: str) -> list[dict]:
 
 
 async def list_web_records(token: str, zone_id: str) -> list[dict]:
+    return web_records(await list_records(token, zone_id))
+
+
+def web_records(zone: list[dict]) -> list[dict]:
     """Registros A/AAAA/CNAME de la zona: candidatos a hostnames web."""
     records: list[dict] = []
-    for rec in await list_records(token, zone_id):
+    for rec in zone:
         # Solo hostnames web: fuera _domainkey, _acme-challenge y demás nombres de servicio
         if rec["type"] in ("A", "AAAA", "CNAME") and not any(lbl.startswith("_") for lbl in rec["name"].split(".")):
             tunnel = rec["type"] == "CNAME" and is_tunnel_target(rec["content"])

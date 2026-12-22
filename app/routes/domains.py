@@ -25,6 +25,7 @@ from ..tasks import (
     check_backup_ready,
     expect_dns,
     recheck_dns_soon,
+    refresh_cloudflare,
     run_engine,
 )
 from ..views import build_domain
@@ -355,6 +356,20 @@ async def respaldo_comprobar(request: Request, name: str, provider: str):
                                       domain=name))
 
 
+@router.post("/dominios/{name}/zona/leer")
+async def zona_leer(request: Request, name: str):
+    """Reads the zone now: after fixing a record there is no need to wait for the next read."""
+    s = _state(request)
+    _require_domain(s, name)
+    url = request.url_for("dominio", name=name)
+    await refresh_cloudflare(s, only={name})
+    if name in s.cf_sync_errors:
+        return _back(url, error=tr("Could not read its records on Cloudflare: {error}", error=s.cf_sync_errors[name]))
+    if not s.zone_leaks.get(name):
+        return _back(url, ok=tr("Zone read: no other record publishes the server's IP"))
+    return _back(url, "zona", ok=tr("Zone read again"))
+
+
 @router.post("/dominios/{name}/zona/aceptar")
 async def zona_aceptar(request: Request, name: str, record: str = Form(...), accept: bool = Form(...)):
     """A record that publishes the server's IP on purpose: stop warning about it, or warn again."""
@@ -471,6 +486,8 @@ async def _delete_domain(request, s, name, domain, back, dns_action, delete_back
     s.store.delete_domain(name)
     s.engine.forget(name)
     zone_watch.forget(s, name)
+    for seen in (s.cf_tried_at, s.cf_sync_errors, s.cf_failing_since):
+        seen.pop(name, None)  # added again, its zone is read again
     prefixes = ["auto_not_ready", "flapping", "not_in_feed"]
     prefixes += [f"{p}_{what}" for p in backups.BACKUPS for what in ("ready", "serving")]
     for prefix in prefixes:
@@ -522,7 +539,7 @@ async def volver_cloudflare(request: Request, name: str, confirm: str = Form("")
     if not simulated:
         expect_dns(s, name, "cloudflare", [row[0] for row in diff])
     if not simulated and os.environ.get("MULTICDN_OFFLINE") != "1":
-        spawn(recheck_dns_soon(s))
+        spawn(recheck_dns_soon(s, name))
     if simulated:
         msg = tr("Simulated return (dry run): DNS was not touched. Automatic switching for this domain is paused for 1 h")
     else:
@@ -562,7 +579,7 @@ async def cambiar(request: Request, name: str, target: str = Form(...), confirm:
     if not simulated:
         expect_dns(s, name, target, [row[0] for row in diff])
     if not simulated and os.environ.get("MULTICDN_OFFLINE") != "1":
-        spawn(recheck_dns_soon(s))
+        spawn(recheck_dns_soon(s, name))
     if simulated:
         msg = tr("Simulated switch (dry run): DNS was not touched. Automatic switching for this domain is paused for 1 h")
     else:

@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **Far fewer calls to the Cloudflare API**: each zone is read once a day instead of about 380
+  times. The interval is set in Settings → Automatic switching (1, 6, 12 or 24 h). A domain is also
+  read when the panel starts, right before and after a switch, when its configuration changes,
+  when public DNS shows a change the panel did not make, and after a failed read.
+- The records that publish the server's IP and the state of each hostname come from the same read.
+- The heartbeat reports Cloudflare as failing after 15 min of failed reads, not of old ones.
+
+### Added
+- "Read the zone again" on the domain page, to check a fixed record without waiting.
+
 ## [0.7.0] - 2026-12-23
 
 ### Added

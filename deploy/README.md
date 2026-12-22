@@ -200,9 +200,9 @@ domain's page, choose:
   *preventive* (also before LaLiga matches and during mass blocks) or *manual* (alerts only).
 - **Priority**: *critical* domains are protected first.
 
-The panel also reads the rest of the zone every 15 minutes. If another record publishes the
-server's IP (an unproxied `mail`, an old subdomain, an SPF with the address), it warns you and lists
-it on the domain page. Turn on its proxy in Cloudflare or, if it has to be public, **Accept** it
+The panel also reads the rest of the zone once a day (Settings → Automatic switching changes how
+often). If another record publishes the server's IP (an unproxied `mail`, an old subdomain, an SPF
+with the address), it warns you and lists it on the domain page. Turn on its proxy in Cloudflare or, if it has to be public, **Accept** it
 there. A mail server on the same machine always reveals its IP: the firewall of step 9 is what
 protects it then.
 
@@ -256,6 +256,8 @@ In **Settings → Automatic switching** you can also:
   months of real block history;
 - add a [football-data.org](https://www.football-data.org) key for a second match calendar
   source;
+- choose how often the DNS zones are read on the Cloudflare API (default 24 h; also before and after
+  each switch);
 - choose how often the block feed is read when nothing is going on (default 5 min; it is read
   every 90 s on its own around matches, during blocks or while a domain is on Gcore).
 

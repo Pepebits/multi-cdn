@@ -115,4 +115,21 @@
     <div class="card__foot actions-end">{{ m.more("feed-help", _("It reads every 90 s during a match window (with the longest lead of Switching times), while any hostname is on a backup CDN, during blocks, without a match calendar and after a failed read. Each read downloads about 0.4 MB. Preventive switching before a match does not depend on this interval.")) }}<button class="btn btn--primary" type="submit">{{ _("Save interval") }}</button></div>
   </form>
 </section>
+
+<section class="card" aria-labelledby="cloudflare">
+  <div class="card__head"><h2 id="cloudflare">{{ m.icon('cloud') }} {{ _("Cloudflare zone reads") }}</h2><span class="mono muted">{% if cf_read %}{{ _m("last: {when}", when=cf_read|when) }}{% else %}{{ _("not read yet") }}{% endif %}</span></div>
+  {{ m.card_flash(flash, 'cloudflare') }}
+  <form method="post" action="/ajustes/cambio/cloudflare">{{ csrf_field() }}
+    <div class="card__body stack-gap">
+      <p class="card__intro">{{ _("How often the DNS records of your domains are read from the Cloudflare API, to look for records that publish the server's IP and to check that the token still works.") }}</p>
+      <div class="form-inline card__fields">
+        <div>
+          <label for="cf-interval">{{ _("Read the zones every") }}</label>
+          <select id="cf-interval" name="seconds" aria-describedby="cf-help">{% for v, label in cf_options %}<option value="{{ v }}"{% if v == cf_interval %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+        </div>
+      </div>
+    </div>
+    <div class="card__foot actions-end">{{ m.more("cf-help", _("Each read is one request per domain. Whatever the interval, a domain is also read when the panel starts, right before and after a switch, when its configuration changes, when public DNS shows a change the panel did not make, and again after a failed read. Public DNS is checked every minute without using the API.")) }}<button class="btn btn--primary" type="submit">{{ _("Save interval") }}</button></div>
+  </form>
+</section>
 {% endblock %}

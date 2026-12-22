@@ -25,7 +25,7 @@ from ..signals import hayahora
 from ..state import State
 from ..tasks import (
     spawn,
-    refresh_cloudflare,
+    sync_cloudflare,
     refresh_dns,
 )
 
@@ -176,7 +176,7 @@ async def _after_inventory_change(state: State) -> None:
     state.reload()
     if os.environ.get("MULTICDN_OFFLINE") != "1":
         spawn(refresh_dns(state))
-        spawn(refresh_cloudflare(state))
+        spawn(sync_cloudflare(state))  # only the zones the change affects
 
 
 def _card(url, card: str, **params) -> RedirectResponse:

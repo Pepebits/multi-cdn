@@ -178,13 +178,11 @@ def test_cloudflare_sync_detects_tunnel_and_never_stores_origin_ip(client, monke
 
     async def fake_records(token, zone_id):
         return [
-            {"id": "rec-apex", "name": "example.com", "type": "CNAME", "proxied": True,
-             "origin_kind": "tunnel", "tunnel_target": "abc.cfargotunnel.com", "cname_target": None},
-            {"id": "rec-www", "name": "www.example.com", "type": "A", "proxied": True,
-             "origin_kind": "ip", "tunnel_target": None, "cname_target": None},
+            {"id": "rec-apex", "name": "example.com", "type": "CNAME", "proxied": True, "content": "abc.cfargotunnel.com"},
+            {"id": "rec-www", "name": "www.example.com", "type": "A", "proxied": True, "content": "192.0.2.10"},
         ]
 
-    monkeypatch.setattr(cfmod, "list_web_records", fake_records)
+    monkeypatch.setattr(cfmod, "list_records", fake_records)
     state = client.app.state.mc
     cred = state.creds.add("cloudflare", "Cuenta", "token-xyz-123456")
     state.store.assign_zone("example.com", "zone-1", cred)

@@ -285,6 +285,7 @@
       {% endfor %}
     </ul>
   </div>
+  <form method="post" action="/dominios/{{ d.name }}/zona/leer" class="card__foot actions-end">{{ csrf_field() }}<button class="btn" type="submit">{{ m.icon('refresh') }}{{ _('Read the zone again') }}</button></form>
 </section>
 {% endif %}
 

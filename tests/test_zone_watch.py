@@ -43,7 +43,7 @@ def zone(make_client, monkeypatch):
         if isinstance(state.records, Exception):
             raise state.records
         return state.records
-    monkeypatch.setattr(zone_watch.cf, "list_records", list_records)
+    monkeypatch.setattr(tasks.cf, "list_records", list_records)
     monkeypatch.setattr("app.firewall_status.read", lambda: None)
     state.page = client
     return state
@@ -52,7 +52,7 @@ def zone(make_client, monkeypatch):
 def look(state, *records):
     state.records = records[0] if records and isinstance(records[0], Exception) else list(records)
     before = state.events.stats()["count"]
-    asyncio.run(zone_watch.check(state))
+    asyncio.run(tasks.refresh_cloudflare(state))
     return [e.summary for e in state.events.list(limit=state.events.stats()["count"] - before)] \
         if state.events.stats()["count"] > before else []
 
@@ -110,8 +110,11 @@ def test_two_domains_in_one_zone_alert_once_and_deleting_forgets(zone):
     assert not alerts.active(zone, "zone_exposed:") and "example.com" not in zone.zone_leaks
 
 
-def test_the_panel_runs_it(monkeypatch):
-    import inspect
-
-    from app import main
-    assert "zone_watch.check" in inspect.getsource(main.lifespan) and tasks.CF_SYNC_INTERVAL < zone_watch.INTERVAL
+def test_reading_the_zone_again_from_the_page(zone):
+    look(zone, MAIL)
+    read = lambda: zone.page.post("/dominios/example.com/zona/leer", follow_redirects=True).text
+    assert "Zona leída de nuevo" in read()
+    zone.records = []
+    assert "ningún otro registro publica la IP del servidor" in read() and not alerts.active(zone, "zone_exposed:")
+    zone.records = RuntimeError("HTTP 503")
+    assert "HTTP 503" in read()
