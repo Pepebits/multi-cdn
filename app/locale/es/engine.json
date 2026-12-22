@@ -9,6 +9,8 @@
   "Bot @{bot} could not write to chat {chat}": "El bot @{bot} no pudo escribir en el chat {chat}",
   "Bot @{bot} is valid; the chat ID is missing": "Bot @{bot} válido; falta el chat ID",
   "By: {actor}": "Por: {actor}",
+  "Blocks": "Bloqueos",
+  "On backup": "En respaldo",
   "CDN resource ready (id {id}): {hosts} · cache only if the origin asks for it · WebSockets · X-Origin-Auth header": "Recurso CDN listo (id {id}): {hosts} · caché solo si el origen la pide · WebSockets · cabecera X-Origin-Auth",
   "Certificate issued, valid until {date}": "Certificado emitido, válido hasta {date}",
   "Certificate uploaded to Gcore as {name} (id {id})": "Certificado subido a Gcore como {name} (id {id})",

@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- Telegram alerts show their time in your phone's time zone and fold the DNS changes.
+- The end of a block is sent as a reply to the message that said it started.
+- The weekly summary arrives by Telegram as a table, and without sound, like certificate renewals.
+
+### Fixed
+- A very long alert is shortened without breaking its format: Telegram refused it and it was lost.
+  Anything else Telegram refuses to format is sent again as plain text.
+- When Telegram asks to wait before sending more, the next attempt waits that long.
+
 ## [0.6.0] - 2026-12-23
 
 ### Added
