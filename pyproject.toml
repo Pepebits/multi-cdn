@@ -1,6 +1,6 @@
 [project]
 name = "multicdn"
-version = "0.5.1"
+version = "0.6.0"
 description = "Multi-CDN failover controller and private panel (Cloudflare + Gcore + Fastly)"
 readme = "README.md"
 license = "Apache-2.0"
