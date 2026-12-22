@@ -10,20 +10,13 @@ from __future__ import annotations
 
 import ipaddress
 import json
-import logging
 import re
 from typing import Any, NamedTuple
-
-import httpx
 
 from . import alerts
 from .error_reporting import find_ips
 from .i18n import tn, tnn
-from .providers import cloudflare as cf
 
-log = logging.getLogger("multicdn.zone")
-
-INTERVAL = 900
 ALERT = "zone_exposed:"        # alert key, by domain
 ACCEPTED = "zone_accepted:"    # settings key, by domain: JSON list of "<type> <name>"
 SHOWN = 5                      # records named in an alert
@@ -93,28 +86,20 @@ def evaluate(state, domain: str) -> None:
         len(leaks), records=names(leaks)), domain=domain, fingerprint="|".join(leaks))
 
 
-async def check(state) -> None:
-    seen: set[str] = set()
-    hostnames = {h.name.lower() for d in state.inventory.domains.values() for h in d.hostnames}
-    for name, domain in list(state.inventory.domains.items()):
-        token = state.creds.secret(domain.cloudflare_credential)
-        if not token or not domain.zone_id or domain.zone_id in seen or not state.inventory.origin_ips:
-            continue
-        seen.add(domain.zone_id)  # two domains in one zone: said once
-        try:
-            records = await cf.list_records(token, domain.zone_id)
-        except (RuntimeError, ValueError, httpx.HTTPError) as exc:
-            # tasks.check_cloudflare_read already alerts when Cloudflare cannot be read.
-            log.warning("zone of %s not read: %s", name, type(exc).__name__)
-            continue
-        if name not in state.inventory.domains:
-            continue  # deleted meanwhile
-        leaks = find_leaks(records, state.inventory.origin_ips, hostnames)
-        state.zone_leaks[name] = leaks
-        ok, present = accepted(state, name), {leak.key for leak in leaks}
-        if ok - present:  # gone: if it ever comes back, it is news again
-            set_accepted(state, name, ok & present)
-        evaluate(state, name)
+def review(state, name: str, records: list[dict[str, Any]]) -> None:
+    """After each read of the domain's zone (tasks.refresh_cloudflare), with all its records."""
+    domains = state.inventory.domains
+    if name not in domains or not state.inventory.origin_ips:
+        return
+    if next(n for n, d in domains.items() if d.zone_id == domains[name].zone_id) != name:
+        return  # two domains in one zone: said once
+    hostnames = {h.name.lower() for d in domains.values() for h in d.hostnames}
+    leaks = find_leaks(records, state.inventory.origin_ips, hostnames)
+    state.zone_leaks[name] = leaks
+    ok, present = accepted(state, name), {leak.key for leak in leaks}
+    if ok - present:  # gone: if it ever comes back, it is news again
+        set_accepted(state, name, ok & present)
+    evaluate(state, name)
 
 
 def forget(state, domain: str) -> None:

@@ -323,7 +323,7 @@ def test_engine_passes_the_switched_hostnames_to_its_callback(client, monkeypatc
     async def evaluate(state_, now=None, on_switched=None):
         on_switched("example.com", "gcore", ["example.com", "www.example.com"])
     monkeypatch.setattr(failover, "evaluate", evaluate)
-    monkeypatch.setattr(tasks, "recheck_dns_soon", lambda s: seen.append("recheck") or asyncio.sleep(0))
+    monkeypatch.setattr(tasks, "recheck_dns_soon", lambda *a: seen.append("recheck") or asyncio.sleep(0))
     asyncio.run(tasks.run_engine(state))
     assert state.pending_dns["example.com"][:2] == ("gcore", ["example.com", "www.example.com"])
 
@@ -386,7 +386,7 @@ def cf_state(make_client, monkeypatch):
         if result["fail"]:
             raise RuntimeError("HTTP 403: origin 192.0.2.10 rejected")
         return []
-    monkeypatch.setattr(tasks.cf, "list_web_records", records)
+    monkeypatch.setattr(tasks.cf, "list_records", records)
     state.result = result
     return state
 
@@ -415,7 +415,7 @@ def test_cloudflare_html_error_page_does_not_stop_the_read(cf_state, monkeypatch
 
     async def html_page(token, zone_id):
         raise _json.JSONDecodeError("Expecting value", "<html>502 Bad Gateway</html>", 0)
-    monkeypatch.setattr(tasks.cf, "list_web_records", html_page)
+    monkeypatch.setattr(tasks.cf, "list_records", html_page)
     asyncio.run(tasks.refresh_cloudflare(cf_state, alert=False))
     assert "example.com" in cf_state.cf_sync_errors and cf_state.cf_sync_at is not None
 
@@ -423,7 +423,7 @@ def test_cloudflare_html_error_page_does_not_stop_the_read(cf_state, monkeypatch
 def test_cloudflare_outage_alert_says_so_instead_of_blaming_the_token(cf_state, monkeypatch):
     async def outage(token, zone_id):
         raise tasks.cf.CloudflareUnavailable(502)
-    monkeypatch.setattr(tasks.cf, "list_web_records", outage)
+    monkeypatch.setattr(tasks.cf, "list_records", outage)
     asyncio.run(tasks.refresh_cloudflare(cf_state, alert=False))
     assert "example.com" in cf_state.cf_outage
     tasks.check_cloudflare_read(cf_state, T0)
@@ -433,7 +433,7 @@ def test_cloudflare_outage_alert_says_so_instead_of_blaming_the_token(cf_state, 
     assert "cloudflarestatus.com" in text and "revisa el token" not in text
     cf_state.result["fail"] = False
     monkeypatch.undo()
-    monkeypatch.setattr(tasks.cf, "list_web_records", lambda *a: asyncio.sleep(0, []))
+    monkeypatch.setattr(tasks.cf, "list_records", lambda *a: asyncio.sleep(0, []))
     asyncio.run(tasks.refresh_cloudflare(cf_state, alert=False))
     assert "example.com" not in cf_state.cf_outage
 
@@ -441,14 +441,14 @@ def test_cloudflare_outage_alert_says_so_instead_of_blaming_the_token(cf_state, 
 def test_cloudflare_outage_that_turns_into_a_token_error_alerts_again(cf_state, monkeypatch):
     async def outage(token, zone_id):
         raise tasks.cf.CloudflareUnavailable(502)
-    monkeypatch.setattr(tasks.cf, "list_web_records", outage)
+    monkeypatch.setattr(tasks.cf, "list_records", outage)
     asyncio.run(tasks.refresh_cloudflare(cf_state, alert=False))
     tasks.check_cloudflare_read(cf_state, T0)
     tasks.check_cloudflare_read(cf_state, T0 + timedelta(minutes=9))
 
     async def rejected(token, zone_id):
         raise RuntimeError("Cloudflare: Invalid token")
-    monkeypatch.setattr(tasks.cf, "list_web_records", rejected)
+    monkeypatch.setattr(tasks.cf, "list_records", rejected)
     asyncio.run(tasks.refresh_cloudflare(cf_state, alert=False))
     tasks.check_cloudflare_read(cf_state, T0 + timedelta(minutes=10))
     texts = summaries(cf_state)
@@ -463,11 +463,13 @@ def test_cloudflare_read_without_alerts_from_the_cli(cf_state):
     assert alerts.active(cf_state, "cf_read:")
 
 
-def test_health_fails_after_15_min_without_a_good_cloudflare_read(cf_state):
+def test_health_fails_after_15_min_of_failed_cloudflare_reads(cf_state):
     cf_state.dns_checked_at = cf_state.cf_sync_at = T0
-    cf_state.cf_ok_at["example.com"] = T0 - timedelta(minutes=10)
+    cf_state.cf_ok_at["example.com"] = T0 - timedelta(hours=20)
+    assert heartbeat.health(cf_state, T0)[0]  # an old good read is not a failure: they are daily
+    cf_state.cf_failing_since["example.com"] = T0 - timedelta(minutes=10)
     assert heartbeat.health(cf_state, T0)[0]
-    cf_state.cf_ok_at["example.com"] = T0 - timedelta(minutes=16)
+    cf_state.cf_failing_since["example.com"] = T0 - timedelta(minutes=16)
     ok, messages = heartbeat.health(cf_state, T0)
     assert not ok and messages[0] == "la lectura de Cloudflare lleva más de 15 min fallando"
     assert heartbeat.liveness(cf_state, T0) == []  # the loop itself is alive
@@ -499,7 +501,7 @@ def test_healthz_503_when_dns_loop_stopped_not_for_cloudflare_errors(cf_state, m
                                                  "dns_checked_at": r.json()["dns_checked_at"]}
     cf_state.dns_checked_at = now
     cf_state.cf_sync_errors["example.com"] = "HTTP 403: token rejected"
-    cf_state.cf_ok_at["example.com"] = now - timedelta(hours=1)
+    cf_state.cf_failing_since["example.com"] = now - timedelta(hours=1)
     r = tc.get("/healthz")
     assert r.status_code == 200 and r.json()["ok"]
     assert "HTTP 403" not in r.text and "token" not in r.text

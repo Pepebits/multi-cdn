@@ -317,6 +317,7 @@ def current_backup(state, cfg) -> str | None:
 
 
 SIM_KEY = "sim_backup_provider:{}"
+JUST_READ = timedelta(minutes=1)  # app.cli reads the zones before it switches
 
 
 def remember_simulated(state, name: str, provider: str | None) -> None:
@@ -338,8 +339,22 @@ def backup_in_use(state, cfg, name: str | None = None) -> str:
             or next(iter(switch_targets(cfg)), None) or next(iter(backups.BACKUPS)))
 
 
+async def _read_before_switch(state, name: str) -> None:
+    """The zone may have been read a day ago: the record to change, and what to restore on the way
+    back, are read again right before leaving Cloudflare. If it cannot be read, the last known data
+    is used: the switch itself says whether Cloudflare accepts it."""
+    import os
+    from .. import tasks
+    if state.dry_run or os.environ.get("MULTICDN_OFFLINE") == "1":
+        return
+    last = state.cf_tried_at.get(name)
+    if last is None or datetime.now(UTC) - last > JUST_READ:
+        await tasks.refresh_cloudflare(state, alert=False, only={name})
+
+
 async def switch_to_backup(state, name: str, provider: str) -> tuple[list, bool]:
     """Pasa al CDN de respaldo `provider` los hostnames que conmutan. Devuelve (diff DNS, simulado)."""
+    await _read_before_switch(state, name)
     domain = state.inventory.domains[name]
     cdn = backups.label(provider)
     switchable = [h for h in domain.hostnames if h.failover]

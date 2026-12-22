@@ -16,7 +16,7 @@ from ..credentials import ENV_TOKENS, PROVIDERS
 from ..engine import failover
 from .. import usage as usage_mod
 from ..usage import refresh_usage
-from ..i18n import N_, tn, tr, trn
+from ..i18n import N_, tn, tnn, tr, trn
 from ..inventory_store import origin_key
 from ..providers import cloudflare as cf
 from ..providers import backups
@@ -24,6 +24,7 @@ from ..secrets_store import CREDENTIALS
 from ..state import State
 from ..tasks import (
     spawn,
+    CLOUDFLARE_INTERVAL_OPTIONS,
     FEED_INTERVAL_OPTIONS,
     feed_interval,
     feed_mode,
@@ -81,7 +82,11 @@ async def _check_credential(s: State, cred_id: int) -> tuple[bool, str]:
             if assigned:
                 msg = tn("Token active · access to {n} zone(s) · assigned to {domains}", n=len(zones), domains=", ".join(assigned))
                 s.reload()
-                await refresh_cloudflare(s)
+            # The ones it did not cover, and those that could not be read with the old token.
+            unread = {n for n, d in s.inventory.domains.items() if d.cloudflare_credential == cred_id
+                      and (n in assigned or n in s.cf_sync_errors)}
+            if unread:
+                await refresh_cloudflare(s, only=unread)
     else:
         ok, msg = await backups.adapter(cred.provider).verify_token(secret)
         scope = None
@@ -514,6 +519,11 @@ def feed_option_label(seconds: int) -> str:
     return tr("{minutes} min", minutes=seconds // 60) if seconds % 60 == 0 else tr("{seconds} s", seconds=seconds)
 
 
+def hours_label(seconds: int) -> str:
+    text = trn("{n} hour", "{n} hours", seconds // 3600)
+    return tr("{time} (default)", time=text) if seconds == CLOUDFLARE_INTERVAL_OPTIONS[-1] else text
+
+
 @router.get("/ajustes/cambio", response_class=HTMLResponse)
 async def ajustes_cambio(request: Request):
     s = _state(request)
@@ -531,7 +541,9 @@ async def ajustes_cambio(request: Request):
                  for p in failover.PRIORITIES},
         limits=failover.TIMING_LIMITS, feed_options=[(v, feed_option_label(v)) for v in FEED_INTERVAL_OPTIONS],
         feed_idle=s.events.get_setting("feed_interval"), feed_now=feed_interval(s, quiet=True),
-        feed_why=feed_reason_text(s))
+        feed_why=feed_reason_text(s),
+        cf_options=[(v, hours_label(v)) for v in CLOUDFLARE_INTERVAL_OPTIONS], cf_interval=s.events.get_setting("cloudflare_interval"),
+        cf_read=max(s.cf_ok_at.values(), default=None))
 
 
 @router.post("/ajustes/cambio/tiempos")
@@ -582,6 +594,19 @@ async def feed_guardar(request: Request, seconds: str = Form("")):
     s.events.add(actor=_actor(request), kind="config",
                  summary=tn("Block feed read every {seconds} s when nothing is going on", seconds=value))
     return _card(url, "feed", ok=tr("Feed interval saved"))
+
+
+@router.post("/ajustes/cambio/cloudflare")
+async def cloudflare_guardar(request: Request, seconds: str = Form("")):
+    """How often the DNS zones are read on Cloudflare (tasks.cloudflare_due)."""
+    s = _state(request)
+    url = request.url_for("ajustes_cambio")
+    if seconds not in {str(v) for v in CLOUDFLARE_INTERVAL_OPTIONS}:
+        return _card(url, "cloudflare", error=tr("Choose one of the listed intervals"))
+    s.events.set_setting("cloudflare_interval", int(seconds))
+    s.events.add(actor=_actor(request), kind="config",
+                 summary=tnn("Cloudflare zones read every {n} hour", "Cloudflare zones read every {n} hours", int(seconds) // 3600))
+    return _card(url, "cloudflare", ok=tr("Interval saved"))
 
 
 @router.post("/ajustes/cambio/automatico")

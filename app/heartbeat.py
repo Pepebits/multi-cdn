@@ -161,8 +161,10 @@ def checks(state, now: datetime | None = None) -> tuple[list[str], list[str]]:
     if "cloudflare" not in stale:
         # The loop runs but its reads fail (token revoked, API down): a switch would fail too.
         since = getattr(state, "started_at", None)
-        cf_ok_at = getattr(state, "cf_ok_at", {})
-        if any((last := cf_ok_at.get(n, since)) is None or now - last > CF_MAX for n in _needs_cf(state)):
+        ok_at, failing = getattr(state, "cf_ok_at", {}), getattr(state, "cf_failing_since", {})
+        # Never read: since the start. A good read, however old, is not a failure.
+        first = {n: failing.get(n, now if n in ok_at else since) for n in _needs_cf(state)}
+        if any(t is None or now - t > CF_MAX for t in first.values()):
             failures.append(CF_FAILING)
     from . import disk
     space = disk.level()
