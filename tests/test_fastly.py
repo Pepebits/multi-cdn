@@ -371,7 +371,7 @@ def both(client, monkeypatch):
     result = {"gcore": None, "fastly": None}
     calls = []
 
-    async def check(state_, name, provider):
+    async def check(state_, name, provider, **_kw):
         calls.append(provider)
         return result[provider]
     monkeypatch.setattr(failover, "check_backup", check)
@@ -397,6 +397,100 @@ def test_engine_stays_on_cloudflare_when_every_backup_fails(both):
     assert not switches(both)
     err = both.engine.get("example.com").last_error
     assert "Gcore: gcore broken" in err and "Fastly: fastly broken" in err
+
+
+def on_gcore(state, ip="5.188.126.61"):
+    """Public DNS shows example.com on Gcore, live, while its Cloudflare IPs are still blocked."""
+    state.dry_run_env = False
+    state.resolutions = {h: Resolution(h, (ip,), "cl-test.gcorecdn.com.", "gcore")
+                         for h in ("example.com", "www.example.com")}
+    state.engine.remember_ips("example.com", [CF_IP], T0)
+    state.feed = feed(True)
+
+
+@pytest.fixture
+def moved(both, monkeypatch):
+    """Records the real switches the engine asks for, without calling Cloudflare."""
+    targets = []
+
+    async def switch(state_, name, provider):
+        targets.append(provider)
+        return [[name, "CNAME → Gcore", f"CNAME → {provider}"]], False
+    monkeypatch.setattr(failover, "switch_to_backup", switch)
+    on_gcore(both)
+    return targets
+
+
+def watch(state, now):
+    from app import tasks
+    asyncio.run(tasks.watch_backups(state, now=now))
+
+
+def test_moves_to_the_next_backup_once_the_failure_is_confirmed(both, moved):
+    both.result["gcore"] = "example.com: HTTP 502 vía Gcore"
+    watch(both, T0)
+    run(both, T0)
+    assert moved == []  # a single failed check is not enough
+    watch(both, T0 + timedelta(minutes=5))
+    run(both, T0 + timedelta(minutes=5))
+    run(both, T0 + timedelta(minutes=6))  # DNS still shows Gcore: not again
+    sw = switches(both)
+    assert moved == ["fastly"] and len(sw) == 1 and sw[0].transition == "GCORE → FASTLY"
+    assert "Gcore ha dejado de servirlo" in sw[0].summary
+
+
+def test_does_not_move_when_the_backup_recovered_or_the_origin_is_down(both, moved):
+    from app.origin_health import OriginHealth
+    both.result["gcore"] = "example.com: HTTP 502 vía Gcore"
+    watch(both, T0)
+    watch(both, T0 + timedelta(minutes=5))
+    server = both.inventory.domains["example.com"].hostnames[0].server
+    both.origin_health[server] = OriginHealth(server, "example.com", False, "HTTP 502", T0)
+    run(both, T0 + timedelta(minutes=5))
+    both.origin_health.clear()
+    both.result["gcore"] = None
+    run(both, T0 + timedelta(minutes=6))
+    assert moved == [] and not switches(both)
+
+
+def test_moves_when_the_edge_of_the_backup_is_blocked(both, moved):
+    both.result["gcore"] = "blocked"
+    on_gcore(both, ip=CF_IP)  # an edge IP the feed reports as blocked
+    run(both, T0)
+    assert moved == ["fastly"] and "Movistar" in switches(both)[0].summary
+
+
+def test_stays_and_says_so_once_when_the_other_backup_fails_too(both, moved):
+    both.result.update(gcore="gcore broken", fastly="fastly broken")
+    watch(both, T0)
+    for minute in (5, 6, 7):
+        watch(both, T0 + timedelta(minutes=minute))
+        run(both, T0 + timedelta(minutes=minute))
+    cancelled = [e for e in both.events.list(limit=50) if "Cambio automático cancelado" in e.summary]
+    assert moved == [] and len(cancelled) == 1
+    assert "fastly broken" in cancelled[0].summary and "Sigue en Gcore" in cancelled[0].summary
+
+
+def test_does_not_move_while_a_switch_is_propagating_or_paused(both, moved):
+    on_gcore(both, ip=CF_IP)
+    both.result["gcore"] = "blocked"
+    both.cf_live = {h: {"to_backup": True, "backup": "fastly", "target": "t.sni.global.fastly.net"}
+                    for h in ("example.com", "www.example.com")}
+    run(both, T0)
+    both.cf_live = {}
+    both.engine.maintenance("example.com", None)
+    run(both, T0)
+    assert moved == []
+
+
+def test_a_backup_can_be_put_first_from_the_panel(both, client):
+    page = client.get("/dominios/example.com").text
+    assert "/respaldo/fastly/primero" in page and "/respaldo/gcore/primero" not in page
+    r = client.post("/dominios/example.com/respaldo/fastly/primero", follow_redirects=True)
+    assert "Fastly es ahora el primer CDN de respaldo" in r.text
+    assert failover.ready_backups(both.inventory.domains["example.com"]) == ["fastly", "gcore"]
+    assert "/respaldo/gcore/primero" in r.text
+    assert client.post("/dominios/example.com/respaldo/nope/primero").status_code == 404
 
 
 def test_domain_page_shows_a_row_and_a_switch_per_backup(both, client):

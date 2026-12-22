@@ -107,6 +107,12 @@
       <details class="backup__more"{% if not b.prepared %} open{% endif %}>
         <summary>{{ _('Details') }}<span class="visually-hidden"> {{ _('of {cdn}', cdn=b.label) }}</span></summary>
         <div class="stack-gap">
+          {% if b.prepared and not loop.first %}
+          <form method="post" action="/dominios/{{ d.name }}/respaldo/{{ b.key }}/primero" class="row">{{ csrf_field() }}
+            <button class="btn btn--sm" type="submit">{{ _('Make first') }}<span class="visually-hidden"> {{ b.label }}</span></button>
+            <span class="help flush">{{ _('Automatic switching will try {cdn} before the others', cdn=b.label) }}</span>
+          </form>
+          {% endif %}
           <ul class="checks">
             <li><span>{{ _('{cdn} credential assigned', cdn=b.label) }}</span><span class="pill {{ 'pill--free' if b.entry and b.entry.credential else 'pill--blocked' }}">{{ _('Yes') if b.entry and b.entry.credential else _('Missing') }}</span></li>
             <li><span>{{ _('Cloudflare credential (for the DNS-01 certificate)') }}</span><span class="pill {{ 'pill--free' if cfg.cloudflare_credential else 'pill--blocked' }}">{{ _('Yes') if cfg.cloudflare_credential else _('Missing') }}</span></li>

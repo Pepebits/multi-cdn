@@ -27,6 +27,8 @@ time.
   before matches (*preventive*), or never, just alerts (*manual*). It comes back to
   Cloudflare after 15–20 min without blocks. ⏱️ Both times are configurable, with defaults
   taken from two months of real block history.
+- 🔁 **Leaves a failing backup**: with two backup CDNs prepared (Gcore and Fastly), a domain moves
+  to the other one if the one serving it fails or gets blocked too.
 - 🔒 **Never exposes the origin**: a hostname is always proxied by Cloudflare or a CNAME to
   Gcore. The code refuses any DNS change that would reveal your IP.
 - ☁️ **Gcore ready in advance**: certificate, CDN resource and origin, prepared with one
