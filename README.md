@@ -39,9 +39,9 @@ time.
   being read as "no blocks", so a domain never goes back to Cloudflare in the middle of a block.
 - 🧱 **Origin firewall**: only the CDNs can reach ports 80/443, plus a secret header so
   nobody else can use a CDN to reach your server.
-- 🔔 **Alerts**: Telegram, email (retried if they fail) and an external heartbeat if the panel
-  itself goes down. A stuck panel restarts itself and tells you why. A weekly summary every
-  Monday.
+- 🔔 **Alerts**: Telegram (times in your time zone) and email, retried if they fail, and an
+  external heartbeat if the panel itself goes down. A stuck panel restarts itself and tells you
+  why. A weekly summary every Monday, as a table in Telegram.
 - 🆘 **Emergency sheet**: how to switch each domain by hand in the Cloudflare dashboard if the
   server is down, without the origin IP in it.
 - 💾 **Checked backups**: a daily copy of the database, verified right after it is written.

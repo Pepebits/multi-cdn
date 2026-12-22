@@ -30,15 +30,19 @@ def due(state, now: datetime) -> bool:
     return state.events.get_value(LAST_KEY) != _week(now)
 
 
-def build(state, now: datetime) -> tuple[str, list[str]]:
-    """(title, one line per domain plus totals) for the 7 days before `now`."""
+def build(state, now: datetime) -> tuple[str, list[str], dict]:
+    """(title, one line per domain plus totals, the same as a table) for the 7 days before `now`."""
     start = now - timedelta(days=7)
     known = state.engine.known_ips()
     lines, episodes, exposed = [], 0, timedelta(0)
+    rows, notes = [], []
     for name, _cfg in state.inventory.ordered_domains():
         dp = stats.domain_period(state, name, start, now, now, known)
         episodes += len(dp.blocks)
         exposed += dp.exposed_total
+        rows.append([name, str(len(dp.blocks) or "—"),
+                     stats.fmt_duration(dp.exposed_total) if dp.blocks else "—",
+                     stats.fmt_duration(dp.gcore_time) if dp.gcore_time else "—"])
         if not dp.blocks and not (dp.switches_auto + dp.switches_manual) and not dp.gcore_time:
             lines.append(tn("{domain}: no blocks", domain=name))
             continue
@@ -50,7 +54,9 @@ def build(state, now: datetime) -> tuple[str, list[str]]:
         if switches := dp.switches_auto + dp.switches_manual:
             parts.append(tnn("{n} switch ({auto} automatic)", "{n} switches ({auto} automatic)", switches,
                              auto=dp.switches_auto))
+            notes.append(f"{name}: {parts[-1]}")
         lines.append(f"{name}: " + " · ".join(parts))
+    domain_lines = len(lines)
     if state.feed is not None:
         series = stats.mass_series(state.feed, start, now, timedelta(hours=1))
         hours = sum(1 for _, v in series if v >= failover.MASS_BLOCK)
@@ -64,16 +70,18 @@ def build(state, now: datetime) -> tuple[str, list[str]]:
                start=format_when(start, lang, time=False), end=format_when(now, lang, time=False),
                episodes=tnn("{n} block episode", "{n} block episodes", episodes),
                exposed=stats.fmt_duration(exposed))
-    return title, lines
+    head = [tn("Domain"), tn("Blocks"), tn("Unprotected"), tn("On backup")]
+    return title, lines, {"head": head, "rows": rows, "notes": notes + lines[domain_lines:]}
 
 
 def send_if_due(state, now: datetime | None = None) -> bool:
     now = now or datetime.now(UTC)
     if not due(state, now):
         return False
-    title, lines = build(state, now)
+    title, lines, table = build(state, now)
     state.events.set_value(LAST_KEY, _week(now))  # before adding: a failure must not resend every hour
-    state.events.add(actor="auto", kind="config", summary=title, signals=lines, code=event_codes.WEEKLY_SUMMARY)
+    state.events.add(actor="auto", kind="config", summary=title, signals=lines, table=table,
+                     code=event_codes.WEEKLY_SUMMARY)
     return True
 
 

@@ -14,7 +14,6 @@ estado va y viene, se avisa una vez de que se silencian y el resto queda solo en
 from __future__ import annotations
 
 import asyncio
-import html
 import logging
 import smtplib
 import ssl
@@ -25,7 +24,7 @@ from urllib.parse import unquote, urlparse
 
 import httpx
 
-from . import alerts, event_codes
+from . import alerts, event_codes, telegram
 from .i18n import tn
 
 log = logging.getLogger("multicdn.notify")
@@ -34,6 +33,9 @@ BLOCK_BURST, BLOCK_WINDOW = 4, 3600
 RETRY_DELAYS = (5, 30)  # seconds before the 2nd and 3rd attempt of a failed delivery
 LATE_RETRY = 300  # one more attempt for switches and errors, the alerts that must not be lost
 BLOCK_CODES = (event_codes.BLOCK_START, event_codes.BLOCK_END)
+# Settings key of the Telegram message that said a domain's block started ("<chat>:<message id>"),
+# so that the one about its end is a reply to it.
+BLOCK_MESSAGE = "telegram_block:"
 # Configuración que se avisa: la primera preparación y las renovaciones automáticas (una
 # actualización la lanza el usuario, que ya lo ve en el panel).
 NOTIFIED_CONFIG = (event_codes.BACKUP_PREPARED, event_codes.CERT_RENEWED, event_codes.WEEKLY_SUMMARY)
@@ -107,6 +109,8 @@ class Notifier:
         self._recent[key] = now
         if event.get("code") in BLOCK_CODES:
             domain = event.get("domain") or ""
+            if event["code"] == event_codes.BLOCK_START and self.track and self.events is not None:
+                self.events.set_value(BLOCK_MESSAGE + domain, "")  # even if this one is muted or fails
             sent = [t for t in self._block_sent.get(domain, []) if now - t < BLOCK_WINDOW]
             self._block_sent[domain] = sent + [now]
             if len(sent) > BLOCK_BURST:
@@ -127,7 +131,7 @@ class Notifier:
         delays = self.retry_delays + ((self.late_retry,) if event["kind"] in ("switch", "error") else ())
         attempts = {}
         if self.secrets.get("telegram_token") and self.secrets.get("telegram_chat_id"):
-            attempts["telegram"] = self._retry(lambda: self._telegram(body), delays)
+            attempts["telegram"] = self._retry(lambda: self._telegram(event), delays)
         if self.secrets.get("smtp_url") and self.secrets.get("alert_email_to"):
             attempts["email"] = self._retry(lambda: asyncio.to_thread(self._email, subject, body), delays)
         # At once: one channel's retries (up to ~6 min for a switch) must not delay the other.
@@ -164,22 +168,23 @@ class Notifier:
         for delay in self.retry_delays if delays is None else delays:
             if outcome == "ok":
                 break
-            await asyncio.sleep(delay)
+            await asyncio.sleep(max(delay, getattr(outcome, "wait", 0)))  # Telegram may ask for longer
             outcome = await attempt()
         return outcome
 
-    async def _telegram(self, text: str) -> str:
-        token, chat = self.secrets.get("telegram_token"), self.secrets.get("telegram_chat_id")
-        first, _, rest = text.partition("\n")
-        message = f"<b>{html.escape(first)}</b>" + (f"\n<pre>{html.escape(rest)}</pre>" if rest else "")
-        try:
-            async with self.client_factory(timeout=15) as c:
-                r = await c.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                                 json={"chat_id": chat, "text": message[:4000], "parse_mode": "HTML",
-                                       "disable_web_page_preview": True})
-            return "ok" if r.status_code == 200 and r.json().get("ok") else f"HTTP {r.status_code}"
-        except httpx.HTTPError as exc:
-            return type(exc).__name__
+    async def _telegram(self, event: dict) -> str:
+        chat, code = self.secrets.get("telegram_chat_id"), event.get("code")
+        key = BLOCK_MESSAGE + (event.get("domain") or "")
+        reply_to = None
+        if code == event_codes.BLOCK_END and self.track and self.events is not None:
+            in_chat, _, number = (self.events.get_value(key) or "").rpartition(":")
+            reply_to = int(number) if in_chat == str(chat) and number.isdigit() else None
+        _subject, plain = format_text(event)
+        outcome = await telegram.send(self.client_factory, self.secrets.get("telegram_token"), chat, event,
+                                      plain.partition("\n")[0], plain, reply_to)
+        if code == event_codes.BLOCK_START and outcome.message_id and self.track and self.events is not None:
+            self.events.set_value(key, f"{chat}:{outcome.message_id}")
+        return outcome
 
     def _email(self, subject: str, body: str) -> str:
         u = urlparse(self.secrets.get("smtp_url"))

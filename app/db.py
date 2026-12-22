@@ -90,15 +90,18 @@ class EventStore:
         signals: list[str] | None = None,
         simulated: bool = False,
         code: str | None = None,
+        table: dict | None = None,
     ) -> None:
+        """`table`: the same signals as a table, for the listeners only; it is not stored."""
         summary = self._scrub(summary)
         dns_diff = [[self._scrub(c) if isinstance(c, str) else c for c in row] for row in dns_diff or []]
         signals = [self._scrub(x) if isinstance(x, str) else x for x in signals or []]
+        ts = datetime.now(UTC).isoformat(timespec="seconds")
         self.conn.execute(
             "INSERT INTO events (ts, domain, actor, kind, summary, transition, dns_diff, signals, simulated, code)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                datetime.now(UTC).isoformat(timespec="seconds"),
+                ts,
                 domain,
                 actor,
                 kind,
@@ -111,8 +114,8 @@ class EventStore:
             ),
         )
         self.conn.commit()
-        event = {"actor": actor, "kind": kind, "summary": summary, "domain": domain, "transition": transition,
-                 "dns_diff": dns_diff, "signals": signals, "simulated": simulated, "code": code}
+        event = {"ts": ts, "actor": actor, "kind": kind, "summary": summary, "domain": domain, "transition": transition,
+                 "dns_diff": dns_diff, "signals": signals, "simulated": simulated, "code": code, "table": table}
         for listener in self.listeners:
             try:
                 listener(event)
