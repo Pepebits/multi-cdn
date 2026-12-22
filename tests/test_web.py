@@ -356,3 +356,68 @@ def test_cloudflare_outage_is_an_error_message_not_a_500(client, monkeypatch):
                       ("/dominios/importar", {"cuenta": str(cred), "zone_id": "z1"})):
         r = client.post(url, data=data, follow_redirects=True)
         assert r.status_code == 200 and "HTTP 503" in r.text, url
+
+
+def _served_and_blocked(state, blocked=True):
+    from datetime import UTC, datetime
+    from app.signals.dnscheck import Resolution
+    from app.signals.hayahora import parse_feed
+    now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%SZ")
+    state.feed = parse_feed({"lastUpdate": now, "data": [{
+        "ip": "188.114.96.5", "isp": "Movistar", "description": "Cloudflare",
+        "stateChanges": [{"timestamp": now, "state": blocked}]}]})
+    state.resolutions = {h.name: Resolution(h.name, ("188.114.96.5",), None, "cloudflare")
+                         for d in state.inventory.domains.values() for h in d.hostnames}
+
+
+def test_blocked_on_cloudflare_needs_attention_and_is_not_green(client):
+    state = client.app.state.mc
+    state.events.set_setting("auto_switch", 0)  # so that only the block can ask for attention
+    _served_and_blocked(state, blocked=False)
+    page = client.get("/").text
+    assert "0 requieren atención" in page and "Cloudflare bloqueado" not in page
+    _served_and_blocked(state)
+    assert all(v.status == "cloudflare" and v.status_tone == "danger" for v in state.views())
+    page = client.get("/").text
+    assert f"{len(state.inventory.domains)} requieren atención" in page and "Cloudflare bloqueado" in page
+
+
+def test_match_card_tells_coming_up_from_in_progress(client):
+    from datetime import UTC, datetime, timedelta
+    from app.signals.calendar import Calendar, Match
+    now = datetime.now(UTC)
+    for kickoff, text in ((now + timedelta(minutes=30), "Partido próximo"), (now - timedelta(minutes=5), "Partido en juego")):
+        client.app.state.mc.calendar = Calendar([Match("LaLiga", "A", "B", kickoff, "")])
+        assert text in client.get("/").text
+
+
+def test_charts_scroll_with_the_keyboard(client):
+    state = client.app.state.mc
+    _served_and_blocked(state)
+    page = client.get("/estadisticas").text
+    assert page.count('class="viz__frame"') == page.count('class="viz__frame" role="group" tabindex="0"') == 2
+
+
+def test_overview_shows_problems_in_full_and_the_rest_in_one_line(client):
+    from app.signals.dnscheck import Resolution
+    state = client.app.state.mc
+    state.events.set_setting("auto_switch", 0)
+    split = lambda: client.get("/").text.partition('class="card domain-rows"')
+    _served_and_blocked(state, blocked=False)
+    cards, _, rows = split()
+    assert 'class="card domain"' not in cards
+    assert all(f'href="/dominios/{n}">{n}</a>' in rows for n in state.inventory.domains)
+
+    _served_and_blocked(state)  # every domain blocked on Cloudflare: cards, without the hostname list
+    cards, rows_list, _ = split()
+    assert cards.count('class="card domain"') == len(state.inventory.domains) and not rows_list
+    assert 'id="hosts-' not in cards
+
+    # example.com: all on Gcore takes a line; half switched is a problem and lists its hostnames
+    hosts = [h.name for h in state.inventory.domains["example.com"].hostnames]
+    on_gcore = lambda h: Resolution(h, ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore")
+    state.resolutions |= {h: on_gcore(h) for h in hosts}
+    assert 'href="/dominios/example.com">example.com</a>' in split()[2]
+    state.resolutions[hosts[0]] = Resolution(hosts[0], ("188.114.96.5",), None, "cloudflare")
+    cards, _, rows = split()
+    assert 'href="/dominios/example.com">example.com</a>' not in rows and cards.count('id="hosts-') == 1

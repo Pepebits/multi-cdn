@@ -20,6 +20,8 @@
   "Last automatic switch failed: {error}. It retries while the need to switch lasts. {text}": "Falló el último cambio automático: {error}. Lo reintenta mientras siga haciendo falta cambiar. {text}",
   "Last failure dismissed": "Último fallo descartado",
   "Match in progress": "Partido en juego",
+  "Match coming up": "Partido próximo",
+  "Cloudflare blocked": "Cloudflare bloqueado",
   "Next: {match}": "Próximo: {match}",
   "No upcoming matches": "Sin partidos próximos",
   "Origin, certificate and CDN resource, ready before any block.": "Origen, certificado y recurso CDN, listos antes de cualquier bloqueo.",

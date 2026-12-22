@@ -151,7 +151,7 @@ Tone: assertive, mechanical, trustworthy. No gradients, no glassmorphism, no sof
 - **Bone `#fcf9f8`**: page canvas. **White** for cards.
 - **Ink `#1c1b1b`**: text, top bar, 2px borders, hard shadows.
 - **Teal `#00c2ba`** = NORMAL: domain served by Cloudflare, checks OK, certificate valid. Text on teal is Ink.
-- **Yellow `#fdd400`** = BACKUP ACTIVE / primary actions: domain served by Gcore, "Cambiar a Gcore" button, active match window. Text on yellow is Ink.
+- **Yellow `#fdd400`** = BACKUP ACTIVE / primary actions: domain served by Gcore, "Cambiar a Gcore" button, active match window, mass-block warning. Text on yellow is Ink. Never for "you are here": the current menu item, breadcrumb, tab, period, theme and language are Ink and white, inverted.
 - **Primary Red `#bb0018`** = BLOCKED / ERROR: IP blocked by ISPs, failed switch, origin down, expiring certificate. Used for status pills and destructive buttons, never body text.
 - **Electric Red `#ff3e3e`**: only the 8x8 square "live" dot next to real-time data (feed freshness, live match).
 - **Ink-grey `#605e5e` on `#e6e1e1`** = MANUAL / MAINTENANCE: automation paused.

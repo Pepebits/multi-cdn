@@ -57,7 +57,7 @@
       {{ m.icon('alert') }}
       <span>{{ _("Mass block in progress:") }}</span>
       <span class="mono">{{ _("{n} Cloudflare IPs", n=blocked_cf_ips) }}</span>
-      <span>{{ _("blocked at 3 or more ISPs according to the feed.") }}</span>
+      <span class="banner__more">{{ _("blocked at 3 or more ISPs according to the feed.") }}</span>
     </div>
     {% endif %}
     {% block banner %}{% endblock %}

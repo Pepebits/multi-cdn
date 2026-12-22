@@ -483,6 +483,13 @@ def test_does_not_move_while_a_switch_is_propagating_or_paused(both, moved):
     assert moved == []
 
 
+def test_domain_page_says_how_often_each_backup_is_checked(both, client):
+    assert "cada 5 min mientras sirve" not in client.get("/dominios/example.com").text
+    on_gcore(both)
+    page = client.get("/dominios/example.com").text
+    assert page.count("cada 5 min mientras sirve el dominio") == 1 and page.count("<dd>cada 6 h</dd>") == 1
+
+
 def test_a_backup_can_be_put_first_from_the_panel(both, client):
     page = client.get("/dominios/example.com").text
     assert "/respaldo/fastly/primero" in page and "/respaldo/gcore/primero" not in page

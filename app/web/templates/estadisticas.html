@@ -34,7 +34,7 @@
     <div class="card stat">
       <p class="stat__label">{{ _("Time on a backup CDN") }}</p>
       <p class="stat__value">{{ kpi.gcore_time }}</p>
-      <p class="stat__note">{{ _("{total} live switches: {auto} automatic, {manual} manual", total=kpi.switches.auto + kpi.switches.manual, auto=kpi.switches.auto, manual=kpi.switches.manual) }}</p>
+      <p class="stat__note">{{ _n("{n} live switch (automatic: {auto}, manual: {manual})", "{n} live switches (automatic: {auto}, manual: {manual})", kpi.switches.auto + kpi.switches.manual, auto=kpi.switches.auto, manual=kpi.switches.manual) }}</p>
     </div>
     <div class="card stat">
       <p class="stat__label">{{ _("Backup CDN traffic") }}</p>
@@ -52,15 +52,16 @@
   <div class="card__body stack-gap">
     <p class="help" style="margin:0">{% if match_note %}{{ _("Peak per interval of IPs blocked at once at 3 or more ISPs. The grey bands are LaLiga and LaLiga Hypermotion matches ({note}).", note=match_note) }}{% else %}{{ _("Peak per interval of IPs blocked at once at 3 or more ISPs. The grey bands are LaLiga and LaLiga Hypermotion matches.") }}{% endif %}</p>
     {% if mass %}
-    <div class="viz__frame">
+    <div class="viz__frame" role="group" tabindex="0" aria-labelledby="g-masivo">
       <svg class="chart" viewBox="0 0 {{ mass.width }} {{ mass.height }}" role="img" aria-labelledby="g-masivo" aria-describedby="g-masivo-desc" data-chart>
         <desc id="g-masivo-desc">{{ _("Series of {n} intervals; peak {peak} IPs. The values are under “View data”.", n=mass.hits|length, peak=mass.peak.label if mass.peak else 0) }}</desc>
         {% for b in mass.bands %}<rect class="c-band" x="{{ b.x }}" y="{{ 14 }}" width="{{ b.w }}" height="{{ mass.base - 14 }}"/>{% endfor %}
-        {% for t in mass.yticks %}<line class="c-grid" x1="{{ mass.left }}" x2="{{ mass.right }}" y1="{{ t.y }}" y2="{{ t.y }}"/><text class="c-tick" x="{{ mass.left - 8 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.label }}</text>{% endfor %}
+        {% for t in mass.yticks %}<line class="c-grid" x1="{{ mass.left }}" x2="{{ mass.right }}" y1="{{ t.y }}" y2="{{ t.y }}"/>{% endfor %}
         {% for t in mass.xticks %}<text class="c-tick" x="{{ t.x }}" y="{{ mass.height - 8 }}" text-anchor="{{ t.anchor }}">{{ t.label }}</text>{% endfor %}
         <path class="c-area c-area--blocked" d="{{ mass.area }}"/>
         <path class="c-line c-line--blocked" d="{{ mass.line }}"/>
         {% if mass.peak %}<circle class="c-dot c-dot--blocked" cx="{{ mass.peak.x }}" cy="{{ mass.peak.y }}" r="4"/><text class="c-label" x="{{ mass.peak.x }}" y="{{ mass.peak.y - 10 }}" text-anchor="middle">{{ mass.peak.label }}</text>{% endif %}
+        {% for t in mass.yticks %}<text class="c-tick c-stick" x="{{ mass.left - 8 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.label }}</text>{% endfor %}
         <line class="c-cross" x1="0" x2="0" y1="14" y2="{{ mass.base }}"/>
         {% for h in mass.hits %}<rect class="c-hit" x="{{ h.x }}" y="14" width="{{ h.w }}" height="{{ mass.base - 14 }}" data-tip="{{ h.tip }}" data-cx="{{ h.cx }}"/>{% endfor %}
       </svg>
@@ -87,12 +88,12 @@
   <div class="card__body stack-gap">
     <p class="help" style="margin:0">{{ _("Top bar: CDN serving the hostnames that switch (from the live switches in the history). Bottom bar: when its Cloudflare IPs were blocked at some ISP.") }}</p>
     {% if timeline %}
-    <div class="viz__frame">
+    <div class="viz__frame" role="group" tabindex="0" aria-labelledby="g-dominios">
       <svg class="chart" viewBox="0 0 {{ timeline.width }} {{ timeline.height }}" role="img" aria-labelledby="g-dominios" aria-describedby="g-dominios-desc" data-chart>
         <desc id="g-dominios-desc">{{ _("One row per domain. The details are under “View data” and in the episodes table.") }}</desc>
         {% for t in timeline.xticks %}<line class="c-grid" x1="{{ t.x }}" x2="{{ t.x }}" y1="14" y2="{{ timeline.base }}"/><text class="c-tick" x="{{ t.x }}" y="{{ timeline.height - 8 }}" text-anchor="{{ t.anchor }}">{{ t.label }}</text>{% endfor %}
         {% for r in timeline.rows %}
-          <text class="c-row" x="{{ timeline.left }}" y="{{ r.label_y }}">{{ r.name }}</text>
+          <text class="c-row c-stick" x="{{ timeline.left }}" y="{{ r.label_y }}">{{ r.name }}</text>
           {% for g in r.segments %}<rect class="c-seg c-seg--{{ g.kind }}" x="{{ g.x }}" y="{{ r.cdn_y }}" width="{{ g.w }}" height="14" rx="2" data-tip="{{ r.name }} · {{ g.tip }}" tabindex="0" role="img" aria-label="{{ r.name }}: {{ g.tip }}"/>{% endfor %}
           <rect class="c-track" x="{{ timeline.left }}" y="{{ r.block_y }}" width="{{ timeline.right - timeline.left }}" height="8" rx="2"/>
           {% for b in r.blocks %}<rect class="c-seg c-seg--blocked" x="{{ b.x }}" y="{{ r.block_y }}" width="{{ b.w }}" height="8" rx="2" data-tip="{{ r.name }} · {{ b.tip }}" tabindex="0" role="img" aria-label="{{ r.name }}: {{ b.tip }}"/>{% endfor %}
@@ -120,14 +121,15 @@
   <div class="card__body stack-gap">
     <p class="help" style="margin:0">{% if tseries|length == 1 %}{{ _("Daily total (served to users + pulled from origin) for {account}.", account=tseries[0].name) }}{% else %}{{ _("Daily total (served to users + pulled from origin).") }}{% endif %}{% if traffic_error %} {{ _("Could not be read: {error}.", error=traffic_error) }}{% endif %}</p>
     {% if traffic %}
-    <div class="viz__frame">
+    <div class="viz__frame" role="group" tabindex="0" aria-labelledby="g-trafico">
       <svg class="chart" viewBox="0 0 {{ traffic.width }} {{ traffic.height }}" role="img" aria-labelledby="g-trafico" data-chart>
-        {% for t in traffic.yticks %}<line class="c-grid" x1="{{ traffic.left }}" x2="{{ traffic.right }}" y1="{{ t.y }}" y2="{{ t.y }}"/><text class="c-tick" x="{{ traffic.left - 8 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.label }}</text>{% endfor %}
+        {% for t in traffic.yticks %}<line class="c-grid" x1="{{ traffic.left }}" x2="{{ traffic.right }}" y1="{{ t.y }}" y2="{{ t.y }}"/>{% endfor %}
         {% for t in traffic.xticks %}<text class="c-tick" x="{{ t.x }}" y="{{ traffic.height - 8 }}" text-anchor="{{ t.anchor }}">{{ t.label }}</text>{% endfor %}
         {% for b in traffic.bars %}
           {% if b.path %}<path class="c-bar c-s{{ b.slot }}" d="{{ b.path }}" data-tip="{{ b.tip }}" tabindex="0" role="img" aria-label="{{ b.tip }}"/>
           {% else %}<rect class="c-bar c-s{{ b.slot }}" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}" data-tip="{{ b.tip }}" tabindex="0" role="img" aria-label="{{ b.tip }}"/>{% endif %}
         {% endfor %}
+        {% for t in traffic.yticks %}<text class="c-tick c-stick" x="{{ traffic.left - 8 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.label }}</text>{% endfor %}
       </svg>
     </div>
     {% call data_table(_("Backup CDN traffic per day")) %}
@@ -143,7 +145,7 @@
 <section class="card" aria-labelledby="episodios">
   <div class="card__head"><h2 id="episodios">{{ m.icon('alert') }} {{ _("Block episodes") }}</h2><span class="mono muted">{{ episodes|length }}</span></div>
   {% if episodes %}
-  <div class="table-wrap">
+  <div class="table-wrap" role="group" tabindex="0" aria-labelledby="episodios">
     <table class="data">
       <thead><tr><th scope="col">{{ _("Domain") }}</th><th scope="col">{{ _("Start") }}</th><th scope="col">{{ _("Duration") }}</th><th scope="col">{{ _("ISPs") }}</th><th scope="col" class="num">{{ _("On a backup CDN") }}</th><th scope="col" title="{{ _('Blocked while still served by Cloudflare') }}">{{ _("Unprotected") }}</th><th scope="col">{{ _("Match") }}</th></tr></thead>
       <tbody>
