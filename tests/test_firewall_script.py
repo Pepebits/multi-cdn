@@ -139,7 +139,21 @@ def test_failed_download_restores_previous_rules_when_table_is_not_loaded(env):
     assert r.returncode == 1 and "restauradas las reglas anteriores" in r.stderr
     assert f"nft -c -f {rules}" in calls(env) and f"nft -f {rules}" in calls(env)
     status = json.loads((env["panel"] / "firewall-status.json").read_text())
-    assert "IPv4 de Cloudflare" in status["error"] and "restauradas las reglas anteriores" in status["error"]
+    # Some curl builds (macOS) exit 0 for a missing file:// with --retry: then the empty list is what stops it.
+    assert "IPv4 de Cloudflare" in status["error"] or "la lista cf4 ha llegado vacía" in status["error"]
+    assert "restauradas las reglas anteriores" in status["error"]
+
+
+def test_empty_fastly_list_is_rejected_only_when_fastly_is_included(env):
+    fastly = env["src"] / "fastly.json"
+    fastly.write_text(json.dumps({"addresses": ["23.235.32.0/20"], "ipv6_addresses": ["2a04:4e40::/32"]}))
+    included = {"INCLUDE_FASTLY": "1", "FASTLY_URL": f"file://{fastly}"}
+    assert run(env, "apply", **included).returncode == 0
+    fastly.write_text(json.dumps({"addresses": [], "ipv6_addresses": []}))
+    r = run(env, "apply", **included)
+    assert r.returncode == 1 and "fa4" in r.stderr
+    assert "23.235.32.0/20" in (env["tmp"] / "state" / "rules.nft").read_text()
+    assert run(env, "apply", INCLUDE_FASTLY="0").returncode == 0  # not used: its list does not matter
 
 
 def test_failed_first_download_without_previous_rules_says_so(env):

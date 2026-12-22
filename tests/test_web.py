@@ -339,3 +339,20 @@ def test_access_indicator_reflects_how_the_panel_was_reached(client):
     assert "Acceso por Tailscale" in page
     page = client.get("/", headers={"host": "panel.example.com"}).text
     assert "Acceso por panel.example.com: comprueba que no está expuesto" in page and "dot--warn" in page
+
+
+def test_cloudflare_outage_is_an_error_message_not_a_500(client, monkeypatch):
+    from app.providers import cloudflare as cf
+
+    async def down(*_a, **_kw):
+        raise cf.CloudflareUnavailable(503)
+    monkeypatch.setattr(cf, "verify_token", down)
+    monkeypatch.setattr(cf, "list_zones", down)
+    r = client.post("/ajustes/cuentas", data={"provider": "cloudflare", "label": "Cuenta A", "secret": "token-cuenta-AAAA"},
+                    follow_redirects=True)
+    assert r.status_code == 200 and "HTTP 503" in r.text
+    cred = client.app.state.mc.creds.list("cloudflare")[0].id  # saved all the same
+    for url, data in ((f"/ajustes/cuentas/{cred}/probar", {}),
+                      ("/dominios/importar", {"cuenta": str(cred), "zone_id": "z1"})):
+        r = client.post(url, data=data, follow_redirects=True)
+        assert r.status_code == 200 and "HTTP 503" in r.text, url

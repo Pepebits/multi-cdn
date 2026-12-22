@@ -148,6 +148,27 @@ def test_probe_all_edges_fails_if_any_point_of_presence_fails(monkeypatch):
         (False, "example.com via 5.188.126.62")
 
 
+def test_probe_all_edges_asks_every_ip_at_once(monkeypatch):
+    waiting = []
+
+    async def ipv4s(edge_host):
+        return ["5.188.126.61", "5.188.126.62", "5.188.126.63"]
+
+    async def main():
+        everyone = asyncio.Event()
+
+        async def probe(ip, host, timeout=15, *, cdn):
+            waiting.append(ip)
+            if len(waiting) == 3:
+                everyone.set()
+            await asyncio.wait_for(everyone.wait(), 2)  # one at a time, the first would wait for ever
+            return True, "ok"
+        monkeypatch.setattr(edge_mod, "probe_edge", probe)
+        return await edge_mod.probe_all_edges("cl-test.gcorecdn.com", "example.com", cdn="Gcore")
+    monkeypatch.setattr(edge_mod, "edge_ipv4s", ipv4s)
+    assert asyncio.run(main())[0] is True
+
+
 # ---------------------------------------------------------------- check_backup
 
 @pytest.fixture
