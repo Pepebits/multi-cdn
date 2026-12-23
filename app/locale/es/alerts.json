@@ -99,5 +99,6 @@
   "Accepted": "Aceptado",
   "Exposed": "Expuesto",
   "Watch again": "Volver a vigilar",
-  "Accept": "Aceptar"
+  "Accept": "Aceptar",
+  "certbot did not finish in {minutes} min and was stopped": "certbot no terminó en {minutes} min y se ha detenido"
 }
