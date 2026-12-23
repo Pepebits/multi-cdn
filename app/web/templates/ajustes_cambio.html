@@ -24,7 +24,7 @@
   <div class="card__body stack-gap">
     <p class="card__intro">{{ _m("Each domain with the <strong>reactive</strong> policy switches to its backup CDN when its Cloudflare IPs are blocked. With the <strong>preventive</strong> policy, also on a mass block and ahead of each LaLiga or LaLiga Hypermotion match. Before switching it checks that the backup CDN serves each hostname, and tries the next backup in the domain's order if not. It returns to Cloudflare after a while without blocks. Both times are set per priority in <a href=\"#tiempos\">Switching times</a>.") }}</p>
   </div>
-  <div class="card__foot actions-end">{{ m.more("automatico-help", _m("At least 15 min between switches; after 4 switches in 6 h that domain stays on its backup CDN until the 6 h have passed (going to the backup is never held back). A manual switch pauses it for 1 h. The <strong>manual</strong> policy never changes anything. With the feed down it can switch to the backup for a match, but it does not return until the feed confirms there is no block. In dry run mode switches are only recorded.")) }}
+  <div class="card__foot actions-end">{{ m.more("automatico-help", _m("At least 15 min between switches; after 4 switches in 6 h that domain stays on its backup CDN until the 6 h have passed (going to the backup is never held back). A manual switch pauses it for 1 h. The <strong>manual</strong> policy never changes anything. With the feed down it can switch to the backup for a match, but it does not return until the feed confirms there is no block. In dry run mode switches are only recorded."), "automatico") }}
     {% if auto_on %}
     <button class="btn" type="button" data-open="auto-off">{{ m.icon('pause') }} {{ _("Disable for all domains") }}</button>
     {% else %}
@@ -59,7 +59,7 @@
         </tbody>
       </table>
     </div>
-    <div class="card__foot actions-end">{{ m.more("tiempos-help", _("The defaults come from two months of block history: blocks start a median of 68 min before kick-off (90 % within the previous 2 h), and a released IP was blocked again within 15 min only 0.05 % of the time. A longer lead protects more of the match at the cost of more time and traffic on the backup CDN.")) }}
+    <div class="card__foot actions-end">{{ m.more("tiempos-help", _("The defaults come from two months of block history: blocks start a median of 68 min before kick-off (90 % within the previous 2 h), and a released IP was blocked again within 15 min only 0.05 % of the time. A longer lead protects more of the match at the cost of more time and traffic on the backup CDN."), "tiempos") }}
       <button class="btn" type="button" data-open="tiempos-reset">{{ m.icon('refresh') }} {{ _("Restore defaults") }}</button>
       <button class="btn btn--primary" type="submit">{{ _("Save times") }}</button>
     </div>
@@ -91,7 +91,7 @@
       {{ m.env_warning(fd) }}
     </div>
     <div class="card__foot actions-end">
-      {{ m.more("fd-more", _m("Free key from football-data.org (register, then copy it from your account). Saved encrypted and in <code>FOOTBALL_DATA_TOKEN</code> of config/secrets.env.")) }}
+      {{ m.more("fd-more", _m("Free key from football-data.org (register, then copy it from your account). Saved encrypted and in <code>FOOTBALL_DATA_TOKEN</code> of config/secrets.env."), "calendario") }}
       {% if fd.configured %}<button class="btn btn--danger" type="button" data-open="quitar-fd">{{ m.icon('x') }} {{ _("Remove key") }}</button>{% endif %}
       <button class="btn btn--primary" type="submit">{{ _('Replace and test') if fd.configured else _('Save and test') }}</button>
     </div>
@@ -112,7 +112,7 @@
         </div>
       </div>
     </div>
-    <div class="card__foot actions-end">{{ m.more("feed-help", _("It reads every 90 s during a match window (with the longest lead of Switching times), while any hostname is on a backup CDN, during blocks, without a match calendar and after a failed read. Each read downloads about 0.4 MB. Preventive switching before a match does not depend on this interval.")) }}<button class="btn btn--primary" type="submit">{{ _("Save interval") }}</button></div>
+    <div class="card__foot actions-end">{{ m.more("feed-help", _("It reads every 90 s during a match window (with the longest lead of Switching times), while any hostname is on a backup CDN, during blocks, without a match calendar and after a failed read. Each read downloads about 0.4 MB. Preventive switching before a match does not depend on this interval."), "feed") }}<button class="btn btn--primary" type="submit" id="feed-save" aria-labelledby="feed-save feed">{{ _("Save interval") }}</button></div>
   </form>
 </section>
 
@@ -129,7 +129,7 @@
         </div>
       </div>
     </div>
-    <div class="card__foot actions-end">{{ m.more("cf-help", _("Each read is one request per domain. Whatever the interval, a domain is also read when the panel starts, right before and after a switch, when its configuration changes, when public DNS shows a change the panel did not make, and again after a failed read. Public DNS is checked every minute without using the API.")) }}<button class="btn btn--primary" type="submit">{{ _("Save interval") }}</button></div>
+    <div class="card__foot actions-end">{{ m.more("cf-help", _("Each read is one request per domain. Whatever the interval, a domain is also read when the panel starts, right before and after a switch, when its configuration changes, a few hours before a match, when public DNS shows a change the panel did not make, and again after a failed read. Public DNS is checked every minute without using the API."), "cloudflare") }}<button class="btn btn--primary" type="submit" id="cloudflare-save" aria-labelledby="cloudflare-save cloudflare">{{ _("Save interval") }}</button></div>
   </form>
 </section>
 {% endblock %}

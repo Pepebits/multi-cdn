@@ -10,12 +10,24 @@ All notable changes to this project are documented here. The format follows
 - **Far fewer calls to the Cloudflare API**: each zone is read once a day instead of about 380
   times. The interval is set in Settings → Automatic switching (1, 6, 12 or 24 h). A domain is also
   read when the panel starts, right before and after a switch, when its configuration changes,
-  when public DNS shows a change the panel did not make, and after a failed read.
+  a few hours before a match, when public DNS shows a change the panel did not make, and after a
+  failed read.
 - The records that publish the server's IP and the state of each hostname come from the same read.
 - The heartbeat reports Cloudflare as failing after 15 min of failed reads, not of old ones.
 
 ### Added
 - "Read the zone again" on the domain page, to check a fixed record without waiting.
+
+### Fixed
+- The automatic refresh keeps the focus and the open sections: with the keyboard or a screen reader
+  it sent you back to the start of the page.
+- After saving, the focus goes to the message, so that screen readers read it, and the message is
+  always in view.
+- Plans and usage no longer overflows on 320 px screens, and the whole panel follows the browser's
+  text size.
+- Repeated buttons ("More info", "Save interval") have different names for screen readers, and
+  tables that fit the screen are not a keyboard stop.
+- A certbot that hangs is stopped and reported: the renewal waited for it forever.
 
 ## [0.7.0] - 2026-12-23
 
