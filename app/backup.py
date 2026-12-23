@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .migrations import MIGRATIONS, version
+
 KEEP = 14
 
 
@@ -61,6 +63,8 @@ def verify(path: Path) -> str | None:
             tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if missing := [t for t in REQUIRED_TABLES if t not in tables]:
                 return "missing tables: " + ", ".join(missing)
+            if (found := version(conn)) > len(MIGRATIONS):
+                return f"it is from a later version of the panel (database {found}, this one knows up to {len(MIGRATIONS)})"
             conn.execute("SELECT COUNT(*) FROM events").fetchone()
     except sqlite3.Error as exc:
         return f"{type(exc).__name__}: {exc}"

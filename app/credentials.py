@@ -19,21 +19,6 @@ from .secrets_store import SecretStore, _hint, env_state
 PROVIDERS = {"cloudflare": "Cloudflare", **{k: b.label for k, b in backup_cdns.BACKUPS.items()}}
 ENV_LABEL = N_("Imported from the environment")
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS provider_credentials (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    provider TEXT NOT NULL,
-    label TEXT NOT NULL,
-    hint TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    checked_at TEXT,
-    check_ok INTEGER,
-    check_msg TEXT,
-    scope TEXT,               -- p. ej. zonas visibles con el token
-    UNIQUE(provider, label)
-);
-"""
-
 
 @dataclass
 class Credential:
@@ -68,7 +53,6 @@ class CredentialStore:
     def __init__(self, secrets: SecretStore):
         self.secrets = secrets
         self.conn = secrets.conn
-        self.conn.executescript(SCHEMA)
 
     def add(self, provider: str, label: str, secret: str, source: str = "panel") -> int:
         if provider not in PROVIDERS:
@@ -117,10 +101,6 @@ class CredentialStore:
         return [self._row(r) for r in self.conn.execute(sql + " ORDER BY provider, label", args)]
 
     def usage(self, cred_id: int) -> list[str]:
-        backups = self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='domain_backups'").fetchone()
-        if not backups:  # the inventory has not been opened yet (it creates the table)
-            return [r[0] for r in self.conn.execute(
-                "SELECT name FROM domains WHERE cloudflare_credential=? ORDER BY name", (cred_id,))]
         return [r[0] for r in self.conn.execute(
             "SELECT name FROM domains WHERE cloudflare_credential=?"
             " OR name IN (SELECT domain FROM domain_backups WHERE credential=?) ORDER BY name", (cred_id, cred_id))]

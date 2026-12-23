@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **Numbered database migrations**: the database now carries its version. It is updated when the new
+  version starts, all at once or not at all, from any release since 0.1.0. A version older than the
+  database refuses to start on it, with a clear message, instead of risking damage. This first step
+  only adds the number: going back to 0.10.0 needs no restore.
+- `restore-check` rejects a copy that comes from a later version of the panel.
+
 ## [0.10.0] - 2026-12-23
 
 A release to make the code easier to maintain, on the way to 1.0. The panel, the switching rules and

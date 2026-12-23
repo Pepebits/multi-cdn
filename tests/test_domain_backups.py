@@ -5,7 +5,7 @@ import sqlite3
 import pytest
 import yaml
 
-from app import inventory_store
+from app import migrations
 from app.config import Domain, Hostname, Inventory
 from app.credentials import CredentialStore
 from app.inventory_store import InventoryStore
@@ -29,9 +29,10 @@ def inv(secrets):
     return store
 
 
-def _legacy_db(secrets) -> None:
+def _legacy_db(path) -> None:
     """The tables as 0.4.x left them: Gcore on the domain and hostname rows, no domain_backups."""
-    secrets.conn.executescript("""
+    conn = sqlite3.connect(path)
+    conn.executescript("""
         CREATE TABLE servers (id TEXT PRIMARY KEY, private_address TEXT);
         CREATE TABLE domains (name TEXT PRIMARY KEY, zone_id TEXT, policy TEXT NOT NULL, priority TEXT NOT NULL,
             cloudflare_credential INTEGER, gcore_credential INTEGER, gcore_resource_id INTEGER, gcore_ssl_id INTEGER,
@@ -47,10 +48,13 @@ def _legacy_db(secrets) -> None:
         INSERT INTO hostnames VALUES ('www.example.com', 'example.com', 'vps', '["gcore"]', '', 'r2', 'ip', NULL, NULL, 0);
         INSERT INTO hostnames VALUES ('other.com', 'other.com', 'vps', '["gcore"]', NULL, 'r3', 'ip', NULL, NULL, 1);
     """)
+    conn.close()
 
 
-def test_migrates_gcore_columns_once(secrets):
-    _legacy_db(secrets)
+def test_migrates_gcore_columns_once(tmp_path, monkeypatch):
+    monkeypatch.delenv("MULTICDN_SECRET_KEY", raising=False)
+    _legacy_db(tmp_path / "t.db")
+    secrets = SecretStore(tmp_path / "t.db")
     loaded = InventoryStore(secrets).load()
     d = loaded.domains["example.com"]
     assert [b.provider for b in d.backups] == ["gcore"]
@@ -152,14 +156,19 @@ def test_preparation_saved_even_if_a_hostname_was_removed_meanwhile(inv):
     assert "example.com" not in inv.load().domains
 
 
-def test_migration_is_all_or_nothing(secrets, monkeypatch):
-    _legacy_db(secrets)
-    monkeypatch.setattr(inventory_store, "BACKUP_SCHEMA", (*inventory_store.BACKUP_SCHEMA, "CREATE TABLE broken ("))
+def test_migration_is_all_or_nothing(tmp_path, monkeypatch):
+    monkeypatch.delenv("MULTICDN_SECRET_KEY", raising=False)
+    db = tmp_path / "t.db"
+    _legacy_db(db)
+    monkeypatch.setattr(migrations, "_BACKUP_TABLES", (*migrations._BACKUP_TABLES, "CREATE TABLE broken ("))
     with pytest.raises(sqlite3.OperationalError):
-        InventoryStore(secrets)  # stopped half-way: nothing is left behind ...
-    assert not secrets.conn.execute("SELECT 1 FROM sqlite_master WHERE name='domain_backups'").fetchone()
+        SecretStore(db)  # stopped half-way: nothing is left behind ...
+    raw = sqlite3.connect(db)
+    assert {r[0] for r in raw.execute("SELECT name FROM sqlite_master WHERE type='table'")} == {"servers", "domains", "hostnames"}
+    assert migrations.version(raw) == 0
     monkeypatch.undo()
-    d = InventoryStore(secrets).load().domains["example.com"]  # ... and the next start copies everything
+    monkeypatch.delenv("MULTICDN_SECRET_KEY", raising=False)
+    d = InventoryStore(SecretStore(db)).load().domains["example.com"]  # ... and the next start copies everything
     assert d.gcore_resource_id == 777 and d.hostnames[0].gcore_target == "cl-1.gcorecdn.com"
 
 

@@ -163,5 +163,6 @@
   "Calendar: {source} is responding again (failing for {minutes} min)": "Calendario: {source} vuelve a responder (falló durante {minutes} min)",
   "Calendar: ESPN is not responding ({result}); LaLiga Hypermotion matches are not covered (football-data.org only has LaLiga)": "Calendario: ESPN no responde ({result}); los partidos de LaLiga Hypermotion no están cubiertos (football-data.org solo tiene LaLiga)",
   "Match calendar: ESPN is not responding, LaLiga Hypermotion matches are not covered": "Calendario de partidos: ESPN no responde, los partidos de LaLiga Hypermotion no están cubiertos",
-  "Match calendar: {source} is not responding": "Calendario de partidos: {source} no responde"
+  "Match calendar: {source} is not responding": "Calendario de partidos: {source} no responde",
+  "The database is from a later version of the panel (database {found}, this version knows up to {known}): update the panel, or restore the copy made before updating": "La base de datos es de una versión posterior del panel (base {found}, esta versión conoce hasta la {known}): actualiza el panel o restaura la copia hecha antes de actualizar"
 }

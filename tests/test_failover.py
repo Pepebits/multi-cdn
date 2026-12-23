@@ -413,6 +413,7 @@ def test_engine_table_gets_hold_reason_column(tmp_path):
                  " sim_backup INTEGER, hold_until TEXT, paused INTEGER NOT NULL DEFAULT 0, clear_since TEXT,"
                  " switches TEXT NOT NULL DEFAULT '[]', last_error TEXT)")
     conn.execute("INSERT INTO failover_state (domain, paused) VALUES ('example.com', 1)")
+    conn.commit()
     engine = store.EngineStore(conn)
     assert engine.get("example.com").paused and engine.get("example.com").hold_reason is None
     engine.maintenance("example.com", None)
