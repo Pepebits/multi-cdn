@@ -33,6 +33,7 @@ CREDENTIALS: dict[str, tuple[str, str, str]] = {
     "smtp_url": (N_("SMTP server"), "SMTP_URL", N_("Format smtps://user:password@host:465")),
     "alert_email_to": (N_("Alert email"), "ALERT_EMAIL_TO", N_("Recipient of the email alerts.")),
     "football_data_token": (N_("football-data.org key"), "FOOTBALL_DATA_TOKEN", N_("Second source for the LaLiga calendar.")),
+    "globalping_token": (N_("Globalping token"), "GLOBALPING_TOKEN", N_("Raises the hourly limit of the block checks. Optional.")),
     "heartbeat_url": (N_("External heartbeat URL"), "MULTICDN_HEARTBEAT_URL",
                       N_("Ping URL from healthchecks.io (or compatible). Set its period to 5 min and grace to 10 min there.")),
     "sentry_dsn": (N_("Error reporting DSN"), "MULTICDN_SENTRY_DSN",

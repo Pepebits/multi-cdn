@@ -22,7 +22,7 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 
-from . import disk, env_sync, error_reporting, heartbeat, i18n, origin_health, proxy, summary, watchdog
+from . import block_check, disk, env_sync, error_reporting, heartbeat, i18n, origin_health, proxy, summary, watchdog
 from .auth import AuthStore
 from .config import load_dotenv, load_inventory
 from .credentials import CredentialStore
@@ -124,6 +124,7 @@ async def lifespan(app: FastAPI):
             asyncio.create_task(_delayed_loop(240, summary.CHECK_INTERVAL, summary.weekly_summary, state)),
             asyncio.create_task(_delayed_loop(30, disk.INTERVAL, disk.check, state)),
             asyncio.create_task(_delayed_loop(90, CHANNEL_RECHECK_INTERVAL, recheck_channels, state)),
+            asyncio.create_task(_delayed_loop(75, block_check.CHECK_INTERVAL, block_check.check, state)),
         ]
     watchdog.report_previous_exit(state)
     if watchdog.enabled():

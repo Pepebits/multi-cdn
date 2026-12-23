@@ -35,12 +35,14 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 RETENTION_DEFAULTS = {"events_max_days": 180, "events_max_rows": 20000, "auto_switch": 1, "gcore_quota_gb": 1000, "feed_interval": 300,
                       "cloudflare_interval": 86400,
+                      "globalping_interval": 0,  # 0: off (app/block_check.py)
                       "weekly_summary": 1,
                       # backup CDN plans (app/usage.py): 0 published allowance, 1 custom
                       "gcore_plan": 0, "gcore_requests_m": 1000,
                       "fastly_plan": 0, "fastly_quota_gb": 100, "fastly_requests_m": 1, "fastly_tls_domains": 5}
 RETENTION_LIMITS = {"events_max_days": (7, 3650), "events_max_rows": (500, 1_000_000), "auto_switch": (0, 1), "gcore_quota_gb": (1, 1_000_000), "feed_interval": (90, 300),
                     "cloudflare_interval": (3600, 86400),
+                    "globalping_interval": (0, 3600),
                     "weekly_summary": (0, 1),
                     "gcore_plan": (0, 1), "gcore_requests_m": (1, 10_000_000),
                     "fastly_plan": (0, 1), "fastly_quota_gb": (1, 1_000_000), "fastly_requests_m": (1, 10_000_000),

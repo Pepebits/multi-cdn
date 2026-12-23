@@ -33,7 +33,7 @@ from . import envparse
 
 # The same set as envfile.MANAGED (a test keeps them equal): here without importing the app.
 MANAGED_KEYS = frozenset({
-    "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "SMTP_URL", "ALERT_EMAIL_TO", "FOOTBALL_DATA_TOKEN",
+    "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "SMTP_URL", "ALERT_EMAIL_TO", "FOOTBALL_DATA_TOKEN", "GLOBALPING_TOKEN",
     "MULTICDN_HEARTBEAT_URL", "MULTICDN_SENTRY_DSN", "CLOUDFLARE_API_TOKEN", "GCORE_API_TOKEN",
     "FASTLY_API_TOKEN",
 })

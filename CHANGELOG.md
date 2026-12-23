@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **A second source of block data, optional and off by default**: [Globalping](https://globalping.io)
+  tests from home connections of the five ISPs whether your domains' Cloudflare IPs are blocked. It
+  alerts about a block that the block feed does not show, because it missed it, does not cover those
+  IPs or is down, and the domain page shows whether both agree. It only observes: it never switches a
+  domain. It measures only around matches, during blocks or while the feed is not available, every
+  10, 15, 30 or 60 min (Settings → Automatic switching). It needs no account; the token of a free one
+  can be saved in the panel to double the hourly limit. The measurements are public and never name
+  your domains or your server's IP.
+
 ## [0.8.0] - 2026-12-23
 
 ### Changed

@@ -23,6 +23,9 @@ time.
 
 - 📡 **Watches the blocks**: the public block feed by ISP ([hayahora.futbol](https://hayahora.futbol)),
   mass-block detection and the LaLiga match calendar.
+- 🔎 **Second opinion** (optional): tests from home connections of the five ISPs, through
+  [Globalping](https://globalping.io), alert you about a block that the feed does not show. They
+  never switch a domain and never name yours.
 - 🔀 **Switches on its own**: per domain, only when its IPs are blocked (*reactive*), also
   before matches (*preventive*), or never, just alerts (*manual*). It comes back to
   Cloudflare after 15–20 min without blocks. ⏱️ Both times are configurable, with defaults
@@ -175,6 +178,7 @@ Where things live:
 - `app/main.py`: creates the app, starts the background tasks and applies the security middleware.
 - `app/routes/`: the pages, one module per section (`domains`, `settings`, `auth`…).
 - `app/tasks.py`: background tasks that read the feed, DNS, Cloudflare and the match calendar.
+- `app/block_check.py`: the optional second source of block data (Globalping). It only alerts.
 - `app/state.py`: the state they share.
 - `app/engine/failover.py`: the switching engine.
 

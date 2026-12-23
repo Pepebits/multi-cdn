@@ -23,7 +23,7 @@ from .inventory_store import InventoryStore
 from .providers.cloudflare import CloudflareDNS
 from .secrets_store import SecretStore
 from .signals import calendar as match_calendar
-from .signals import hayahora
+from .signals import globalping, hayahora
 from .views import DomainView, build_all
 
 if TYPE_CHECKING:  # solo para los tipos: importarlos de verdad crearía ciclos
@@ -85,6 +85,7 @@ class State:
     # (tasks.check_backup_readiness)
     backup_ready: dict[tuple[str, str], tuple[datetime, str | None]] = field(default_factory=dict)
     zone_leaks: dict[str, list[Leak]] = field(default_factory=dict)  # domain -> records that publish the origin IP
+    block_check: globalping.Watch = field(default_factory=globalping.Watch)  # second opinion on blocks (app/block_check.py)
     feed_mode: str | None = None  # "fast" | "idle": feed polling mode, to log only its changes
 
     def __post_init__(self) -> None:

@@ -82,6 +82,14 @@ def _alert_items(state, now: datetime) -> list[Problem]:
             out.append(Problem(key, "warn", tr("{domain}: its Cloudflare IPs are not in the block feed, the reactive "
                                                "policy would never switch it", domain=name),
                                since, _domain_href(name, "#config"), name))
+        elif key == "globalping_api":
+            out.append(Problem(key, "warn", tr("Globalping is not answering: there is no second source of block data"),
+                               since, "/ajustes/cambio#globalping", _settings("Automatic switching")))
+        elif key.startswith("globalping_block:"):
+            name = key.removeprefix("globalping_block:")
+            out.append(Problem(key, "warn", tr("{domain}: Globalping sees a block that the block feed does not show; "
+                                               "automatic switching does not act on it", domain=name),
+                               since, _domain_href(name, "#globalping"), name))
         elif key.startswith("origin:"):
             server = key.removeprefix("origin:")
             health = state.origin_health.get(server)

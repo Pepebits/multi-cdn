@@ -262,11 +262,40 @@ In **Settings → Automatic switching** you can also:
   not make, and after a failed read. With a longer interval, a revoked token can take longer to
   show;
 - choose how often the block feed is read when nothing is going on (default 5 min; it is read
-  every 90 s on its own around matches, during blocks or while a domain is on a backup CDN).
+  every 90 s on its own around matches, during blocks or while a domain is on a backup CDN);
+- turn on a **second source of block data** (off by default), see below.
 
 Every value you save in the panel (tokens, chat ID, SMTP, heartbeat URL, keys, DSN) is also
 written to `config/secrets.env` on the server, so both stay equal: see
 [Panel secrets file](#panel-secrets-file-configsecretsenv).
+
+#### Second source of block data (optional)
+
+The block feed is unofficial: it can miss a block, not cover your domains' Cloudflare IPs or go down.
+With **Settings → Automatic switching → Second source of block data** set to 10, 15, 30 or 60 min, the
+panel asks [Globalping](https://globalping.io) to open those IPs over HTTPS from two home connections
+of each of the five ISPs.
+
+- **It only observes and alerts.** You get an alert when it sees a block that the feed does not show
+  for that domain, and another when it is over. The domain page shows the last result per ISP and
+  whether the feed agrees. The engine does not use it. If you switch the domain by hand because of
+  it, also pause its automatic switching: after the 1 h pause of a manual switch, a feed that shows
+  no block would take it back to Cloudflare.
+- **When it measures**: during a match window, during blocks, while the feed is not available and
+  until a block it found is over. Only domains with automatic switching (not the manual policy).
+- **What counts as a block**: the two probes of an ISP fail, or one gets a forged certificate, while
+  the same probes open another site and your server opens the same IP. Anything else is "No data".
+- **Limits**: no account is needed. Globalping allows 250 tests per hour and IP address; the panel
+  stays at 240 or below, with up to 5 IPs per round (3 every 10 min), in turns if there are more. With
+  the token of a free account ([dash.globalping.io](https://dash.globalping.io)), saved in the same
+  card, it allows 500: the panel stays at 480 or below, with up to 10 IPs per round (7 every 10 min).
+  Above 500 Globalping spends the credits of the account, which other uses of it share. There
+  are few probes in Spain, so an ISP can be left without data. Only IPv4 is tested, and only blocks
+  by IP: one by domain name would not show.
+- **Privacy**: [measurements are public](https://github.com/jsdelivr/globalping/blob/master/docs/terms/Terms%20of%20Use.md)
+  and typically kept for up to six months. They contain shared Cloudflare IPs, `www.cloudflare.com` and, as the other site, `www.google.com`:
+  never your domains or your server's IP. Globalping does see your server's IP as the client of its API, like
+  any service the panel calls. Read its terms before turning it on.
 
 ### Error reporting (optional)
 
@@ -434,7 +463,7 @@ The server keeps its configuration in two files next to `compose.yaml`:
 | File | What | Who writes it |
 |---|---|---|
 | `.env` | `MULTICDN_SECRET_KEY`, `MULTICDN_DRY_RUN`, `ORIGIN_*`, `MULTICDN_ACME_EMAIL`, cookies, language, logs… | only you |
-| `config/secrets.env` | the values the panel manages: `CLOUDFLARE_API_TOKEN`, `GCORE_API_TOKEN`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `SMTP_URL`, `ALERT_EMAIL_TO`, `FOOTBALL_DATA_TOKEN`, `MULTICDN_HEARTBEAT_URL`, `MULTICDN_SENTRY_DSN` | the panel, and you if you want |
+| `config/secrets.env` | the values the panel manages: `CLOUDFLARE_API_TOKEN`, `GCORE_API_TOKEN`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `SMTP_URL`, `ALERT_EMAIL_TO`, `FOOTBALL_DATA_TOKEN`, `GLOBALPING_TOKEN`, `MULTICDN_HEARTBEAT_URL`, `MULTICDN_SENTRY_DSN` | the panel, and you if you want |
 
 The panel keeps those values in two places that stay equal: its encrypted database, which is
 what it uses, and `config/secrets.env`.
