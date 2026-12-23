@@ -26,12 +26,14 @@ time.
 - 🔀 **Switches on its own**: per domain, only when its IPs are blocked (*reactive*), also
   before matches (*preventive*), or never, just alerts (*manual*). It comes back to
   Cloudflare after 15–20 min without blocks. ⏱️ Both times are configurable, with defaults
-  taken from two months of real block history.
+  taken from two months of real block history. A few hours before a match it checks that it can
+  still read your Cloudflare zone, so a revoked token shows in time.
 - 🔁 **Leaves a failing backup**: with two backup CDNs prepared (Gcore and Fastly), a domain moves
   to the other one if the one serving it fails or gets blocked too.
 - 🔒 **Never exposes the origin**: a hostname is always proxied by Cloudflare or a CNAME to
   the backup CDN. The code refuses any DNS change that would reveal your IP, and you get a
-  warning if any other record of the zone, such as a forgotten subdomain, publishes it.
+  warning if any other record of the zone, such as a forgotten subdomain, publishes it. The zone
+  is read once a day by default, to spare the Cloudflare API.
 - ☁️ **Backups ready in advance**: certificate, CDN resource and origin on Gcore, Fastly or both,
   prepared with one click and checked on every edge before a switch. Every 6 h it checks again
   that each backup could serve the domain (a drill without touching DNS), and every 5 min while
@@ -51,7 +53,8 @@ time.
 - 📊 **Statistics**: blocks, switches, how long each block left a domain unprotected, DNS
   propagation times and the traffic of each backup CDN; its usage against the plan in Settings.
 - ♿ **Accessible and phone-ready**: checked in a real browser at desktop and phone size, with an
-  automatic accessibility scan of every page.
+  automatic accessibility scan of every page. It works with the keyboard, on 320 px screens and
+  with the browser's text at 200 %.
 - 🌍 **English and Spanish**: the panel follows your browser; switch in the footer.
 
 ## 🚀 Get started
