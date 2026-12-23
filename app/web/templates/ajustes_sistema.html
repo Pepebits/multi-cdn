@@ -39,7 +39,7 @@
     <div class="card__foot actions-end">
       {#- Save first in the page so Enter in the DSN field saves; CSS (btn--last) still shows it last. #}
       <button class="btn btn--primary btn--last" type="submit">{{ _("Save DSN") }}</button>
-      {{ m.more("errores-help", _m("The DSN is saved encrypted and in <code>MULTICDN_SENTRY_DSN</code> of config/secrets.env. The server must be a public name (not an IP or a local name) with https. <code>MULTICDN_SENTRY_ENVIRONMENT</code> and <code>MULTICDN_SENTRY_TRACES_SAMPLE_RATE</code> are set only in .env.")) }}
+      {{ m.more("errores-help", _m("The DSN is saved encrypted and in <code>MULTICDN_SENTRY_DSN</code> of config/secrets.env. The server must be a public name (not an IP or a local name) with https. <code>MULTICDN_SENTRY_ENVIRONMENT</code> and <code>MULTICDN_SENTRY_TRACES_SAMPLE_RATE</code> are set only in .env."), "errores") }}
       {% if dsn.configured %}<button class="btn btn--danger" type="button" data-open="quitar-dsn">{{ m.icon('x') }} {{ _("Remove DSN") }}</button>{% endif %}
       <button class="btn btn--ok" type="submit" formaction="/ajustes/sistema/errores/probar" formnovalidate{% if not er.enabled %} disabled{% endif %}>{{ m.icon('send') }} {{ _("Send test error") }}</button>
     </div>
@@ -77,7 +77,7 @@
     {% endif %}
   </div>
   <div class="card__foot actions-end">
-    {{ m.more("env-help", _m("The panel only writes the values it manages ({keys}) and refuses any other. <code>MULTICDN_SECRET_KEY</code>, <code>MULTICDN_DRY_RUN</code> and the rest of the settings live in <code>.env</code>, which is not mounted into the container: the panel cannot change it. Before each write a copy of the previous managed lines is kept in <code>data/secrets-backups/</code> (the last 10). With Docker the folder <code>config/</code> is mounted into the container, which runs as the user who installed it.", keys=env_managed|join(', '))) }}
+    {{ m.more("env-help", _m("The panel only writes the values it manages ({keys}) and refuses any other. <code>MULTICDN_SECRET_KEY</code>, <code>MULTICDN_DRY_RUN</code> and the rest of the settings live in <code>.env</code>, which is not mounted into the container: the panel cannot change it. Before each write a copy of the previous managed lines is kept in <code>data/secrets-backups/</code> (the last 10). With Docker the folder <code>config/</code> is mounted into the container, which runs as the user who installed it.", keys=env_managed|join(', ')), "env") }}
     <a class="btn" href="{{ DEPLOY_GUIDE }}#panel-secrets-file-configsecretsenv" rel="external">{{ m.icon('external') }} {{ _("Deployment guide") }}</a>
   </div>
 </section>
@@ -110,7 +110,7 @@
         </div>
       </div>
     </div>
-    <div class="card__foot actions-end">{{ m.more("retencion-help", _("Whichever limit is reached first applies. The cleanup runs at startup, every 6 hours and when saving. certbot logs are limited to 10 copies; the server logs are managed by systemd or Docker.")) }}
+    <div class="card__foot actions-end">{{ m.more("retencion-help", _("Whichever limit is reached first applies. The cleanup runs at startup, every 6 hours and when saving. certbot logs are limited to 10 copies; the server logs are managed by systemd or Docker."), "mantenimiento") }}
       <a class="btn" href="/ajustes/ficha-emergencia.txt" title="{{ _('How to switch each domain by hand in the Cloudflare dashboard if the server is down. Keep it in your password manager.') }}">{{ m.icon('download') }} {{ _("Emergency sheet") }}</a>
       <a class="btn" href="/ajustes/inventario.yaml">{{ m.icon('download') }} {{ _("Export inventory (YAML, no secrets)") }}</a>
       <button class="btn btn--primary" type="submit">{{ _("Save retention") }}</button>

@@ -96,7 +96,7 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 400 15px/1.5 var(--font-body); }
+body { margin: 0; background: var(--bg); color: var(--text); font: 400 0.9375rem/1.5 var(--font-body); }
 h1, h2, h3 { font-family: var(--font-head); line-height: 1.15; margin: 0; letter-spacing: -0.01em; }
 h1 { font-size: 2rem; font-weight: 900; letter-spacing: -0.02em; }
 h2 { font-size: 1.35rem; font-weight: 800; }
@@ -112,11 +112,12 @@ a { color: inherit; }
 :focus-visible { outline: 3px solid var(--text); outline-offset: 2px; box-shadow: 0 0 0 6px var(--primary-bg); }
 
 .skip-link {
-  position: absolute; left: 8px; top: -60px; z-index: 100;
+  position: absolute; left: 8px; top: -10rem; z-index: 100;
   background: var(--primary-bg); color: var(--primary-fg); border: 2px solid var(--border);
   padding: 10px 14px; font-weight: 700; box-shadow: var(--shadow);
 }
 .skip-link:focus { top: 8px; }
+[data-flash]:focus { outline: none; box-shadow: none; }  /* focused by the panel to be read, not a control */
 
 /* ---------- Layout ---------- */
 .layout { display: grid; grid-template-columns: var(--sidebar) 1fr; min-height: 100dvh; }
@@ -203,8 +204,8 @@ a { color: inherit; }
 .stat__note { font-size: 0.85rem; color: var(--muted); margin: 0; }
 
 .domains { display: grid; grid-template-columns: 1fr; gap: 20px; }
-@media (min-width: 760px) { .domains { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (min-width: 1280px) { .domains { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 47.5rem) { .domains { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 80rem) { .domains { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .domain { display: flex; flex-direction: column; }
 .domain__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; padding: 16px 16px 12px; border-bottom: 2px solid var(--border); }
 .domain__head h3 { font-size: 1.35rem; overflow-wrap: anywhere; }
@@ -215,7 +216,7 @@ a { color: inherit; }
 
 /* Bloque de estado: altura fija igual en todas las tarjetas */
 .status {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 52px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; min-height: 52px; overflow-wrap: anywhere;
   padding: 10px 14px; border: 2px solid var(--border); box-shadow: var(--shadow-sm);
   font: 800 1.05rem/1.2 var(--font-mono); text-transform: uppercase; letter-spacing: 0.02em;
 }
@@ -228,7 +229,7 @@ a { color: inherit; }
 /* ---------- Pills / tags ---------- */
 .pill {
   display: inline-block; padding: 3px 8px; border: 2px solid var(--border);
-  font: 700 0.72rem/1.3 var(--font-mono); letter-spacing: 0.05em; text-transform: uppercase; white-space: nowrap;
+  font: 700 0.72rem/1.3 var(--font-mono); letter-spacing: 0.05em; text-transform: uppercase; white-space: nowrap; max-width: 100%;
 }
 .pill--blocked { background: var(--danger-solid-bg); color: var(--danger-solid-fg); }
 .pill--free { background: var(--ok-solid-bg); color: var(--ok-solid-fg); }
@@ -487,7 +488,7 @@ html { scroll-padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
   }
   .brand, .side-foot { display: none; }
   .nav { grid-auto-flow: column; grid-auto-columns: 1fr; margin: 0; gap: 0; width: 100%; }
-  .nav a { flex-direction: column; gap: 2px; justify-content: center; font-size: 0.72rem; min-height: 60px; padding: 6px 2px; box-shadow: none !important; }
+  .nav a { flex-direction: column; gap: 2px; justify-content: center; font-size: min(0.72rem, max(11.5px, 3vw)); min-height: 60px; padding: 6px 2px; box-shadow: none !important; }
   body { padding-bottom: 64px; }
   .topbar, .content, .banner, .footer { padding-left: 16px; padding-right: 16px; }
   h1 { font-size: 1.6rem; }
@@ -729,7 +730,7 @@ input.otp--wide { max-width: 15rem; }
 .dtl__now { stroke: var(--text); stroke-width: 2; }
 .dtl__days { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
   font: 500 0.72rem/1.2 var(--font-mono); color: var(--muted); font-variant-numeric: tabular-nums; }
-.dtl__days li { padding-left: 4px; border-left: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+.dtl__days li { padding-left: 4px; border-left: 1px solid var(--line); overflow: hidden; }
 .dtl__note { margin: 0; }
 .c-seg--match { fill: var(--text); opacity: 0.6; }
 .key--match { background: var(--text); opacity: 0.6; }
@@ -782,15 +783,17 @@ dialog.confirm .dialog__head h2 { font-size: 1.15rem; }
 
 /* ---------- Plans and usage of the backup CDNs ---------- */
 .plans-intro { margin: 0 0 16px; font-weight: 500; }
-.plans { display: grid; gap: 16px; align-items: start; }
+.plans { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 @media (min-width: 1100px) { .plans { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .plan h3 { margin: 0; font: 700 0.72rem/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
 .plan__month { display: grid; gap: 10px; }
 .plan__month-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .plan__cost { display: flex; gap: 8px; align-items: center; }
-.plan__terms { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.plan__terms { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
 .plan__terms > div { border: 2px solid var(--border); background: var(--surface); padding: 10px 12px; display: grid; gap: 6px; }
 .plan__terms .mono { font-size: 0.85rem; overflow-wrap: anywhere; }
+.plan .card__head .pill { white-space: normal; }
+.plan .card__head .row { flex-wrap: wrap; min-width: 0; }
 .plan__form { display: grid; gap: 12px; }
 /* The custom allowance only matters for a custom plan (where :has is supported; elsewhere it stays visible). */
 .plan__form:has(input[name="plan"][value="0"]:checked) .plan__custom { display: none; }
@@ -848,7 +851,7 @@ dialog.confirm .dialog__head h2 { font-size: 1.15rem; }
 .backup__n { display: inline-grid; place-items: center; width: 26px; height: 26px; border: 2px solid var(--border); font-weight: 700; font-size: 0.85rem; }
 .backup__facts { margin: 0; display: grid; gap: 6px 20px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
 @media (min-width: 1000px) { .backup__facts { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.2fr); } }
-.backup__target { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.backup__target { overflow-wrap: anywhere; }
 .backup__facts dt { font-size: 0.75rem; color: var(--muted); font-weight: 600; }
 .backup__facts dd { margin: 0; font-size: 0.85rem; overflow-wrap: anywhere; }
 .backup__actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin: 0; }
@@ -902,4 +905,16 @@ dialog.confirm .dialog__head h2 { font-size: 1.15rem; }
   .stat__note { font-size: 0.8rem; }
   .domain-rows__name { flex: 1 1 55%; }
   .domain-rows__meta { order: 3; flex-basis: 100%; }
+}
+
+/* In rem: only with the browser's text enlarged (a phone at normal size is wider than this) */
+@media (max-width: 20rem) {
+  .pill, .btn, .status__count, .tag, .autorefresh { white-space: normal; }
+  .footer__controls, .row, .isp__head, .change { flex-wrap: wrap; }
+  .content, .stack-gap, .domains, .domain, .domain__body, .form-grid, .form-inline, .backup { grid-template-columns: minmax(0, 1fr); }
+  .content *, .footer * { min-width: 0; }
+  .chart { min-width: 960px; }
+  h1, h2, h3, p, .content li, .btn, .autorefresh, .status { overflow-wrap: anywhere; }
+  .content li { flex-wrap: wrap; }
+  .content form { max-width: 100%; }
 }

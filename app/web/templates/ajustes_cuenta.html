@@ -46,7 +46,7 @@
     {% if recovery_left <= recovery_low %}<p class="notice notice--warn flush">{{ m.icon('alert') }} {{ _n("Only {n} code left: generate new ones and keep them somewhere safe.", "Only {n} codes left: generate new ones and keep them somewhere safe.", recovery_left) }}</p>{% endif %}
   </div>
   <div class="card__foot actions-end">
-    {{ m.more("recuperacion-help", _m("If you lose your phone and the codes, access is recovered from the server: <code>docker compose exec panel python -m app.cli reset-totp {user}</code>", user=user.username)) }}
+    {{ m.more("recuperacion-help", _m("If you lose your phone and the codes, access is recovered from the server: <code>docker compose exec panel python -m app.cli reset-totp {user}</code>", user=user.username), "recuperacion") }}
     <button class="btn{{ ' btn--primary' if recovery_left <= recovery_low else '' }}" type="button" data-open="nuevos-codigos">{{ m.icon('refresh') }} {{ _("Generate new codes") }}</button>
   </div>
 </section>

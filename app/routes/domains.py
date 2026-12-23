@@ -33,6 +33,7 @@ from .common import (
     _actor,
     _after_inventory_change,
     _back,
+    _card,
     _common,
     _require_domain,
     _state,
@@ -304,13 +305,13 @@ async def origen_cloudflare(request: Request, name: str):
     url = request.url_for("dominio", name=name)
     token = s.creds.secret(domain.cloudflare_credential)
     if not token or not domain.zone_id:
-        return _back(url, "cabecera", error=tr("Assign a Cloudflare credential and zone to the domain"))
+        return _card(url, "cabecera", error=tr("Assign a Cloudflare credential and zone to the domain"))
     secret = origin_secret(s.secrets, "cloudflare")
     try:
         outcome = await cf.ensure_origin_header(token, domain.zone_id, secret)
     except (RuntimeError, httpx.HTTPError) as exc:
         s.events.add(actor=_actor(request), kind="error", domain=name, summary=tn("Secret header on Cloudflare: {error}", error=exc))
-        return _back(url, "cabecera", error=tr("Could not apply it on Cloudflare: {error}", error=exc))
+        return _card(url, "cabecera", error=tr("Could not apply it on Cloudflare: {error}", error=exc))
     s.events.set_value(f"origin_header_cloudflare:{name}", fingerprint(secret))
     if outcome in ORIGIN_RULE_EVENT:  # cloudflare.py returns Spanish codes
         summary, msg = tn(ORIGIN_RULE_EVENT[outcome]), tr(ORIGIN_RULE_FLASH[outcome])
@@ -318,7 +319,7 @@ async def origen_cloudflare(request: Request, name: str):
         summary = tn("Secret header on Cloudflare: rule {outcome}", outcome=outcome)
         msg = tr("Cloudflare rule {outcome}: requests to the origin carry the secret header", outcome=outcome)
     s.events.add(actor=_actor(request), kind="config", domain=name, summary=summary)
-    return _back(url, "cabecera", ok=msg)
+    return _card(url, "cabecera", ok=msg)
 
 
 ORIGIN_RULE_EVENT = {
@@ -367,7 +368,7 @@ async def zona_leer(request: Request, name: str):
         return _back(url, error=tr("Could not read its records on Cloudflare: {error}", error=s.cf_sync_errors[name]))
     if not s.zone_leaks.get(name):
         return _back(url, ok=tr("Zone read: no other record publishes the server's IP"))
-    return _back(url, "zona", ok=tr("Zone read again"))
+    return _card(url, "zona", ok=tr("Zone read again"))
 
 
 @router.post("/dominios/{name}/zona/aceptar")
@@ -384,7 +385,7 @@ async def zona_aceptar(request: Request, name: str, record: str = Form(...), acc
     s.events.add(actor=_actor(request), kind="config", domain=name, summary=tn("{record}: accepted that it publishes the server's IP", record=shown)
                  if accept else tn("{record}: watched again", record=shown))
     zone_watch.evaluate(s, name)
-    return _back(url, "zona", ok=tr("{record}: accepted, there will be no more warnings", record=shown) if accept
+    return _card(url, "zona", ok=tr("{record}: accepted, there will be no more warnings", record=shown) if accept
                  else tr("{record}: watched again", record=shown))
 
 
@@ -401,7 +402,7 @@ async def respaldo_primero(request: Request, name: str, provider: str):
     s.store.set_first_backup(name, provider)
     s.reload()
     s.events.add(actor=_actor(request), kind="config", domain=name, summary=tn("{cdn} is now the first backup CDN", cdn=cdn))
-    return _back(url, "respaldo", ok=tr("{cdn} is now the first backup CDN", cdn=cdn))
+    return _card(url, "respaldo", ok=tr("{cdn} is now the first backup CDN", cdn=cdn))
 
 
 @router.post("/dominios/{name}/respaldo/{provider}/preparar")

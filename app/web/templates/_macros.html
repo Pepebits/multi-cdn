@@ -91,7 +91,7 @@
     <summary><span class="if-closed">{{ _('Show details') }}</span><span class="if-open">{{ _('Hide details') }}</span></summary>
     {% if e.signals %}<p style="margin:4px 0">{{ _('Signals: {signals}', signals=e.signals|join(' · ')) }}</p>{% endif %}
     {% if e.dns_diff %}
-    <pre class="diff" aria-label="{{ _('DNS changes') }}">{% for host, before, after in e.dns_diff %}<span class="minus">- {{ host }}  {{ before }}</span>
+    <pre class="diff" role="group" aria-label="{{ _('DNS changes') }}">{% for host, before, after in e.dns_diff %}<span class="minus">- {{ host }}  {{ before }}</span>
 <span class="plus">+ {{ host }}  {{ after }}</span>
 {% endfor %}</pre>
     {% endif %}
@@ -115,8 +115,8 @@
 {% macro card_flash(flash, id) -%}
 {%- if flash and flash.card == id -%}
 {%- if flash.update({'shown': true}) %}{% endif -%}{#- base.html shows it globally when no card did -#}
-{%- if flash.ok %}<p class="notice notice--ok card__flash" role="status">{{ icon('check') }} {{ flash.ok }}</p>{% endif -%}
-{%- if flash.error %}<p class="notice notice--error card__flash" role="alert">{{ icon('alert') }} {{ flash.error }}</p>{% endif -%}
+{%- if flash.ok %}<p class="notice notice--ok card__flash" role="status" data-flash>{{ icon('check') }} {{ flash.ok }}</p>{% endif -%}
+{%- if flash.error %}<p class="notice notice--error card__flash" role="alert" data-flash>{{ icon('alert') }} {{ flash.error }}</p>{% endif -%}
 {%- endif -%}
 {%- endmacro %}
 
@@ -245,8 +245,9 @@
 {%- endmacro %}
 
 {# Secondary help, folded: "(i) More info" opens it below. Works with touch and keyboard, no script. #}
-{% macro more(id, text) -%}
-<details class="more"><summary>{{ icon('info') }} {{ _("More info") }}</summary><p id="{{ id }}" class="help">{{ text }}</p></details>
+{# `of`: the id of the heading it explains, so that several on a page have different names. #}
+{% macro more(id, text, of) -%}
+<details class="more"><summary id="{{ id }}-more" aria-labelledby="{{ id }}-more {{ of }}">{{ icon('info') }} {{ _("More info") }}</summary><p id="{{ id }}" class="help">{{ text }}</p></details>
 {%- endmacro %}
 
 {# Password input with a "Show" toggle (panel.js switches the type). Without JavaScript the button

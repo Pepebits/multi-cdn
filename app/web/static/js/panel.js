@@ -36,7 +36,81 @@ document.querySelectorAll('[data-reveal]').forEach(b => {
   // Al enviar vuelve a ocultarse: el navegador no guarda la contraseña como texto en el historial.
   input.form && input.form.addEventListener('submit', () => set(false));
 });
-if (document.querySelector('.joblog[data-running]')) setTimeout(() => location.reload(), 3000);
+
+// Focuses now and again once loaded: with an anchor in the address the browser drops the focus then.
+const focusOnLoad = (focus) => {
+  focus();
+  if (document.readyState !== 'complete') {
+    window.addEventListener('load', () => setTimeout(() => { if (document.activeElement === document.body) focus(); }));
+  }
+};
+
+// The panel reloads by itself when there is new data. The place is kept: scroll, open <details> and
+// the focused control (found again by its text, without the figures that may have changed).
+const reloadInPlace = (() => {
+  const KEY = 'multicdn-place';
+  const text = (el) => (el.getAttribute('aria-label') || el.textContent).replace(/\d+/g, '').replace(/\s+/g, ' ').trim();
+  const alike = (el) => [...(el.parentElement.closest('[id]') || document.body).querySelectorAll(el.tagName)].filter(e => text(e) === text(el));
+  const describe = (el) => el.id ? { id: el.id }
+    : { root: el.parentElement.closest('[id]')?.id, tag: el.tagName, text: text(el), n: alike(el).indexOf(el) };
+  const find = (d) => {
+    if (d.id) return document.getElementById(d.id);
+    const root = d.root ? document.getElementById(d.root) : document.body;
+    return root && [...root.querySelectorAll(d.tag)].filter(e => text(e) === d.text)[d.n];
+  };
+  const summaries = () => [...document.querySelectorAll('details > summary')];
+  try {
+    const place = JSON.parse(sessionStorage.getItem(KEY) || 'null');
+    sessionStorage.removeItem(KEY);
+    if (place && place.path === location.pathname) {
+      place.details.forEach(([d, open]) => { const s = find(d); if (s) s.parentElement.open = open; });
+      const el = place.focus && find(place.focus);
+      focusOnLoad(() => {
+        if (el) el.focus({ preventScroll: true, focusVisible: place.ring });
+        window.scrollTo(0, place.y);
+      });
+    }
+  } catch (e) {}
+  return () => {
+    const el = document.activeElement;
+    const focus = el && el !== document.body && el.id !== 'contenido' ? el : null;
+    try {
+      sessionStorage.setItem(KEY, JSON.stringify({
+        path: location.pathname, y: window.scrollY, focus: focus && describe(focus), ring: !!focus && focus.matches(':focus-visible'),
+        details: summaries().map(s => [describe(s), s.parentElement.open]),
+      }));
+    } catch (e) {}
+    location.reload();
+  };
+})();
+if (document.querySelector('.joblog[data-running]')) setTimeout(reloadInPlace, 3000);
+
+// The message of what was just saved: a page that loads with it does not announce it, so it takes
+// the focus. It leaves the address, or every reload would show it (and take the focus) again.
+(() => {
+  const message = document.querySelector('[data-flash]');
+  if (!message) return;
+  message.tabIndex = -1;
+  focusOnLoad(() => {
+    message.focus({ preventScroll: true });
+    const r = message.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > window.innerHeight - 72) message.scrollIntoView({ block: 'center' });
+  });
+  const url = new URL(location.href);
+  ['ok', 'error', 'card'].forEach(k => url.searchParams.delete(k));
+  history.replaceState(history.state, '', url);
+})();
+
+// A frame that scrolls sideways has to be reachable with the keyboard; one that fits is not a stop.
+(() => {
+  const frames = document.querySelectorAll('.table-wrap[tabindex], .viz__frame[tabindex]');
+  const sync = (f) => {
+    if (f.scrollWidth > f.clientWidth + 1) f.tabIndex = 0;
+    else if (f !== document.activeElement) f.removeAttribute('tabindex');
+  };
+  const watch = new ResizeObserver(entries => entries.forEach(e => sync(e.target)));
+  frames.forEach(f => watch.observe(f));
+})();
 
 // Actualización automática: consulta /api/estado cada 5 s y recarga solo si hay cambios.
 (() => {
@@ -45,7 +119,7 @@ if (document.querySelector('.joblog[data-running]')) setTimeout(() => location.r
   const toggle = document.getElementById('autorefresh');
   const toast = document.getElementById('update-toast');
   if (!current || !toggle) return;
-  const KEY = 'multicdn-autorefresh', SCROLL = 'multicdn-scroll';
+  const KEY = 'multicdn-autorefresh';
   let enabled = true;
   try { enabled = localStorage.getItem(KEY) !== 'off'; } catch (e) {}
   const render = () => toggle.setAttribute('aria-pressed', String(enabled));
@@ -55,9 +129,7 @@ if (document.querySelector('.joblog[data-running]')) setTimeout(() => location.r
     render();
   });
   render();
-  try { const y = sessionStorage.getItem(SCROLL); if (y) { sessionStorage.removeItem(SCROLL); window.scrollTo(0, +y); } } catch (e) {}
-  const reload = () => { try { sessionStorage.setItem(SCROLL, String(window.scrollY)); } catch (e) {} location.reload(); };
-  document.getElementById('update-now').addEventListener('click', reload);
+  document.getElementById('update-now').addEventListener('click', reloadInPlace);
   const busy = () => document.querySelector('dialog[open]') ||
     (document.activeElement && document.activeElement.matches('input, select, textarea'));
   setInterval(async () => {
@@ -67,7 +139,7 @@ if (document.querySelector('.joblog[data-running]')) setTimeout(() => location.r
       if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname); return; }
       const data = await r.json();
       if (data.version === current) return;
-      if (busy()) { toast.hidden = false; } else { reload(); }
+      if (busy()) { toast.hidden = false; } else { reloadInPlace(); }
     } catch (e) { /* sin red: se reintenta en el siguiente ciclo */ }
   }, 5000);
 })();

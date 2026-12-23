@@ -79,6 +79,7 @@
     <h2 id="respaldo-titulo">{{ m.icon('cloud') }} {{ _('Backup CDNs') }}</h2>
     <span class="mono muted">{{ _('in the order they are tried') }}</span>
   </div>
+  {{ m.card_flash(flash, 'respaldo') }}
   <ol class="backups">
     {% for b in backup_cards %}
     {% set mine = job and job.provider == b.key %}
@@ -143,6 +144,7 @@
 
 <section class="card" aria-labelledby="cabecera-titulo" id="cabecera">
   <div class="card__head"><h2 id="cabecera-titulo">{{ m.icon('lock') }} {{ _('Secret header to the origin') }}</h2></div>
+  {{ m.card_flash(flash, 'cabecera') }}
   <div class="card__body stack-gap">
     <p class="help" style="margin:0">{{ m.icon('info') }} {{ _m('Each CDN adds <code>X-Origin-Auth</code> with its own secret to the requests that reach the server. When all of them are up to date, Caddy can reject everything that does not carry it (see <code>deploy/README.md</code>): that way not even another account on the same CDN can reach your origin.') }}</p>
     <ul class="checks checks--strip">
@@ -272,6 +274,7 @@
 {% if zone_leaks %}
 <section class="card" aria-labelledby="zona-titulo" id="zona">
   <div class="card__head"><h2 id="zona-titulo">{{ m.icon('shield') }} {{ _("Records that publish the server's IP") }}</h2></div>
+  {{ m.card_flash(flash, 'zona') }}
   <div class="card__body stack-gap">
     <p class="help flush">{{ _("They are in the same Cloudflare zone but are not hostnames of this panel. If it is a website, turn on its proxy in Cloudflare. If it has to be public, like a mail server on the same machine, accept it.") }}</p>
     <ul class="checks checks--actions">
