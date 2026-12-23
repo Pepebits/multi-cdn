@@ -553,7 +553,7 @@ The firewall script is installed apart from the panel, so updating does not chan
 sudo install -m 755 deploy/firewall/multicdn-firewall.sh /usr/local/sbin/ && sudo multicdn-firewall.sh apply
 ```
 
-**Pin or roll back** a version: set `MULTICDN_VERSION=0.10.0` (any published release; `0.10`, without
+**Pin or roll back** a version: set `MULTICDN_VERSION=1.0.0` (any published release; `1.0`, without
 the last number, takes its fixes too) in `.env` and run `docker compose up -d`. Without it the panel
 follows `latest`. [What can change in each version](../docs/STABILITY.md).
 

@@ -153,9 +153,8 @@ directly, so you can also run without cloning: download `compose.yaml` and `.env
 
 ## 📌 What to expect from each version
 
-From 1.0.0, the variables, commands, data and safety rules listed in
-[docs/STABILITY.md](docs/STABILITY.md) do not break within a major version, and any version updates the
-database of an earlier one. What changes in each is in the [changelog](CHANGELOG.md).
+The variables, commands, data and safety rules listed in [docs/STABILITY.md](docs/STABILITY.md) do not
+break within a major version, and any version updates the database of an earlier one. What changes in each is in the [changelog](CHANGELOG.md).
 
 ## 🛠️ Develop
 

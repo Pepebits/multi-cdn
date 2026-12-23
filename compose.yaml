@@ -5,7 +5,7 @@
 services:
   panel:
     # Imagen publicada; `docker compose up -d --build` la construye desde este repo en su lugar.
-    # MULTICDN_VERSION (in .env, e.g. 0.3.5) pins a release; going back is changing it and `up -d`.
+    # MULTICDN_VERSION (in .env, e.g. 1.0.0) pins a release; going back is changing it and `up -d`.
     # MULTICDN_IMAGE=pepebits/multi-cdn takes the same image from Docker Hub instead of ghcr.io.
     image: ${MULTICDN_IMAGE:-ghcr.io/pepebits/multi-cdn}:${MULTICDN_VERSION:-latest}
     build: .

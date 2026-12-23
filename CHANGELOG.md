@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-23
+
+The first stable version. It works like 0.11.0, with nothing to change when updating. What is new is
+the commitment: what [What stays stable](docs/STABILITY.md) lists does not break until a 2.0.
+
+- **Your setup**: the variables, the terminal commands and the firewall options keep working as they are.
+- **Your data**: any 1.x updates the database, restores the backups and reads the inventory files of
+  every earlier version.
+- **Your server's IP** is never published, and nothing touches your DNS while the panel is in dry run.
+
+`latest` will also follow a future 2.0. To take only the fixes of this version, set `MULTICDN_VERSION=1.0`
+in `.env`.
+
 ## [0.11.0] - 2026-12-23
 
 The last preparations for 1.0. The switching rules and the settings work as before. The database is
