@@ -202,9 +202,9 @@ domain's page, choose:
 
 The panel also reads the rest of the zone once a day (Settings → Automatic switching changes how
 often). If another record publishes the server's IP (an unproxied `mail`, an old subdomain, an SPF
-with the address), it warns you and lists it on the domain page. Turn on its proxy in Cloudflare or, if it has to be public, **Accept** it
-there. A mail server on the same machine always reveals its IP: the firewall of step 9 is what
-protects it then.
+with the address), it warns you and lists it on the domain page. Turn on its proxy in Cloudflare
+and press **Read the zone again** or, if it has to be public, **Accept** it there. A mail server on
+the same machine always reveals its IP: the firewall of step 9 is what protects it then.
 
 ## 7. Prepare each domain on a backup CDN
 
@@ -251,15 +251,18 @@ own) and the estimated charge beyond it.
 In **Settings → Automatic switching** you can also:
 
 - adjust the **switching times** per priority: how long before a match the preventive policy
-  moves to Gcore (default 120 min for critical domains, 90 for the rest) and how long without
+  moves to the backup CDN (default 120 min for critical domains, 90 for the rest) and how long without
   blocks before returning to Cloudflare (default 20 and 15 min). The defaults come from two
   months of real block history;
 - add a [football-data.org](https://www.football-data.org) key for a second match calendar
   source;
-- choose how often the DNS zones are read on the Cloudflare API (default 24 h; also before and after
-  each switch);
+- choose how often the DNS zones are read on the Cloudflare API: 1, 6, 12 or 24 h (the default).
+  A domain is also read when the panel starts, before and after each switch, when its
+  configuration changes, a few hours before a match, when public DNS shows a change the panel did
+  not make, and after a failed read. With a longer interval, a revoked token can take longer to
+  show;
 - choose how often the block feed is read when nothing is going on (default 5 min; it is read
-  every 90 s on its own around matches, during blocks or while a domain is on Gcore).
+  every 90 s on its own around matches, during blocks or while a domain is on a backup CDN).
 
 Every value you save in the panel (tokens, chat ID, SMTP, heartbeat URL, keys, DSN) is also
 written to `config/secrets.env` on the server, so both stay equal: see
@@ -293,10 +296,11 @@ off unless you set `MULTICDN_SENTRY_TRACES_SAMPLE_RATE` (0 to 1).
 Goal: the server answers on ports 80/443 **only to the CDNs**, even if someone learns its IP.
 Two independent layers:
 
-1. **Firewall (nftables)**: 80/443 only from the published Cloudflare and Gcore ranges. SSH,
+1. **Firewall (nftables)**: 80/443 only from the published ranges of Cloudflare and Gcore (and
+   Fastly, if you add it). SSH,
    Tailscale, outgoing traffic and other services are untouched.
 2. **Secret header (Caddy)**: each CDN adds `X-Origin-Auth` with its own secret and Caddy
-   answers 403 without it, so another Cloudflare or Gcore customer cannot reach your origin
+   answers 403 without it, so another customer of the same CDN cannot reach your origin
    through their own account.
 
 The examples use Caddy; with another web server, apply the same idea (trusted proxy ranges,
