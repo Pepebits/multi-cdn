@@ -57,7 +57,7 @@ def test_resource_limit_alert_and_panel(client, monkeypatch):
     assert "CDN de respaldo · este mes" in home and "28 / 30" in home
     plans = client.get("/ajustes/planes").text
     assert "Recursos CDN" in plans and "28 / 30" in plans and "Dentro del plan" in plans
-    r = client.post("/ajustes/operacion/cuota", data={"gcore_quota_gb": "500"}, follow_redirects=True)
+    r = client.post("/ajustes/planes/cuota", data={"cdn": "gcore", "plan": "1", "quota_gb": "500"}, follow_redirects=True)
     assert "Plan de Gcore guardado: 500 GB" in r.text and state.events.get_setting("gcore_quota_gb") == 500
     assert gcore_usage.allowance(state.events, "gcore").custom
     assert cid in state.usage

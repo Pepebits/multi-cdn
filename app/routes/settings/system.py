@@ -81,7 +81,6 @@ async def errores_probar(request: Request):
 
 
 @router.post("/ajustes/sistema/retencion")
-@router.post("/ajustes/operacion/retencion")  # before 0.3.1
 async def retencion_guardar(request: Request, events_max_days: int = Form(...), events_max_rows: int = Form(...)):
     s = _state(request)
     url = request.url_for("ajustes_sistema")

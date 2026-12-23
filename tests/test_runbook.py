@@ -7,6 +7,7 @@ import pytest
 from app import runbook
 from app.engine import switching
 from app.signals.dnscheck import Resolution
+from tests.conftest import set_gcore
 
 
 @pytest.fixture
@@ -14,7 +15,7 @@ def setup(client, monkeypatch):
     state = client.app.state.mc
     cf = state.creds.add("cloudflare", "CF", "cf-token-123456")
     state.store.set_credentials("example.com", cf)
-    state.store.set_gcore("example.com", 33, 22, "2027-01-01T00:00:00+00:00", "cl-test.gcorecdn.com",
+    set_gcore(state.store, "example.com", 33, 22, "2027-01-01T00:00:00+00:00", "cl-test.gcorecdn.com",
                           ["example.com", "www.example.com"])
 
     async def observe(st):

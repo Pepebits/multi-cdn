@@ -20,6 +20,7 @@ from app.db import EventStore
 from app.signals import hayahora
 from app.signals.calendar import Calendar, Match
 from app.signals.dnscheck import Resolution
+from tests.conftest import set_gcore
 
 T0 = datetime(2026, 11, 15, 12, 0, tzinfo=UTC)
 CF_IP = "203.0.113.5"
@@ -96,11 +97,11 @@ def quiet(client):
 
 def test_feed_interval_idle_and_setting(quiet, client):
     assert feed_task.feed_interval(quiet, T0) == 300
-    r = client.post("/ajustes/operacion/feed", data={"seconds": "120"}, follow_redirects=False)
+    r = client.post("/ajustes/cambio/feed", data={"seconds": "120"}, follow_redirects=False)
     assert "ok=" in r.headers["location"] and quiet.events.get_setting("feed_interval") == 120
     assert feed_task.feed_interval(quiet, T0) == 120
     for bad in ("100", "600", "x"):
-        r = client.post("/ajustes/operacion/feed", data={"seconds": bad}, follow_redirects=False)
+        r = client.post("/ajustes/cambio/feed", data={"seconds": bad}, follow_redirects=False)
         assert "error=" in r.headers["location"]
     assert quiet.events.get_setting("feed_interval") == 120
     assert summaries(quiet, "config") == ["Feed de bloqueos leído cada 120 s cuando no pasa nada"]
@@ -239,7 +240,7 @@ def ready_state(client, monkeypatch):
     from app.engine import switching
     from app.signals.dnscheck import Resolution
     state = client.app.state.mc
-    state.store.set_gcore("example.com", 33, 22, (T0 + timedelta(days=80)).isoformat(), "cl-test.gcorecdn.com",
+    set_gcore(state.store, "example.com", 33, 22, (T0 + timedelta(days=80)).isoformat(), "cl-test.gcorecdn.com",
                           ["example.com", "www.example.com"])
     state.reload()
     state.resolutions = {h: Resolution(h, (CF_IP,), None, "cloudflare") for h in ("example.com", "www.example.com")}
@@ -339,7 +340,7 @@ def test_gcore_watch_alerts_on_the_second_failure_and_recovers(client, monkeypat
     from app.engine import switching
     from app.signals.dnscheck import Resolution
     state = client.app.state.mc
-    state.store.set_gcore("example.com", 33, 22, (T0 + timedelta(days=80)).isoformat(), "cl-test.gcorecdn.com",
+    set_gcore(state.store, "example.com", 33, 22, (T0 + timedelta(days=80)).isoformat(), "cl-test.gcorecdn.com",
                           ["example.com", "www.example.com"])
     state.reload()
     state.resolutions = {h: Resolution(h, ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore")

@@ -94,9 +94,9 @@ def test_tabs_in_setup_order_and_old_urls(client):
     assert "Ajustes · Cuentas de proveedor" in page
     r = client.get("/ajustes/operacion", follow_redirects=False)
     assert r.status_code == 301 and r.headers["location"].endswith("/ajustes/cambio")
-    r = client.post("/ajustes/operacion/feed", data={"seconds": "120"}, follow_redirects=False)
+    r = client.post("/ajustes/cambio/feed", data={"seconds": "120"}, follow_redirects=False)
     assert "/ajustes/cambio?" in r.headers["location"] and r.headers["location"].endswith("#feed")
-    r = client.post("/ajustes/operacion/retencion", data={"events_max_days": "90", "events_max_rows": "5000"},
+    r = client.post("/ajustes/sistema/retencion", data={"events_max_days": "90", "events_max_rows": "5000"},
                     follow_redirects=False)
     assert "/ajustes/sistema?" in r.headers["location"]
     for url in ("/ajustes/planes", "/ajustes/servidores", "/ajustes/notificaciones", "/ajustes/cambio", "/ajustes/sistema", "/ajustes/cuenta"):

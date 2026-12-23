@@ -64,8 +64,8 @@ def test_prepare_domain_end_to_end_skips_tunnels(client, monkeypatch):
     assert calls["cert_names"] == ["example.com", "www.example.com"]  # el túnel no entra en el certificado
     assert calls["resource"]["cname"] == "example.com" and calls["resource"]["secondaryHostnames"] == ["www.example.com"]
     d = state.inventory.domains["example.com"]
-    assert d.gcore_resource_id == 33 and d.gcore_ssl_id == 22
-    targets = {h.name: h.gcore_target for h in d.hostnames}
+    assert d.backup("gcore").resource_id == "33" and d.backup("gcore").ssl_id == "22"
+    targets = {h.name: h.targets.get("gcore") for h in d.hostnames}
     assert targets == {"example.com": "cl-test.gcorecdn.com", "www.example.com": "cl-test.gcorecdn.com", "dev.example.com": None}
     # el secreto de cabecera se genera una vez y se reutiliza
     secret = calls["resource"]["options"]["staticRequestHeaders"]["value"]["X-Origin-Auth"]
