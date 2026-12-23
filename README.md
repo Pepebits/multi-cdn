@@ -185,6 +185,7 @@ Where things live:
 - `app/cloudflare_sync.py`: when and how the Cloudflare zones are read.
 - `app/block_check.py`: the optional second source of block data (Globalping). It only alerts.
 - `app/state.py`: the state they share.
+- `app/migrations.py`: the database tables and the numbered migrations that update an older one.
 - `app/providers/` and `app/signals/`: the APIs of the CDNs, and the sources of block, DNS and
   match data.
 

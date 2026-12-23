@@ -12,26 +12,9 @@ from pathlib import Path
 
 from .scrub import scrub_origin
 from .i18n import tr
+from .migrations import migrate
 
 log = logging.getLogger("multicdn")
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    ts TEXT NOT NULL,
-    domain TEXT,
-    actor TEXT NOT NULL,          -- auto | <usuario>
-    kind TEXT NOT NULL,           -- switch | alert | verify | error
-    summary TEXT NOT NULL,
-    transition TEXT,              -- p. ej. "CF → GCORE"
-    dns_diff TEXT,                -- JSON [[hostname, antes, después], ...]
-    signals TEXT,                 -- JSON [str, ...]
-    simulated INTEGER NOT NULL DEFAULT 0,
-    code TEXT                     -- código estable para la lógica (ver event_codes); NULL si no hace falta
-);
-CREATE INDEX IF NOT EXISTS events_ts ON events(ts DESC);
-CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-"""
 
 RETENTION_DEFAULTS = {"events_max_days": 180, "events_max_rows": 20000, "auto_switch": 1, "gcore_quota_gb": 1000, "feed_interval": 300,
                       "cloudflare_interval": 86400,
@@ -75,9 +58,7 @@ class EventStore:
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.execute("PRAGMA auto_vacuum=INCREMENTAL")  # solo afecta a bases nuevas
         self.conn.execute("PRAGMA journal_mode=WAL")
-        self.conn.executescript(SCHEMA)
-        if "code" not in {r[1] for r in self.conn.execute("PRAGMA table_info(events)")}:
-            self.conn.execute("ALTER TABLE events ADD COLUMN code TEXT")  # bases anteriores a 0.3.4
+        migrate(self.conn)
         self.listeners: list = []  # p. ej. el Notifier
         # Provider texts lose the origin IP before being stored or sent as alerts (ADR-003).
         self.scrubber: Callable[[str], str] | None = scrub_origin
@@ -141,11 +122,10 @@ class EventStore:
                 changed.append((new_summary, new_diff, new_signals, row_id))
         self.conn.executemany("UPDATE events SET summary=?, dns_diff=?, signals=? WHERE id=?", changed)
         n = len(changed)
-        if self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='failover_state'").fetchone():
-            rows = self.conn.execute("SELECT domain, last_error FROM failover_state WHERE last_error IS NOT NULL").fetchall()
-            errors = [(new, domain) for domain, old in rows if (new := self._scrub(old)) != old]
-            self.conn.executemany("UPDATE failover_state SET last_error=? WHERE domain=?", errors)
-            n += len(errors)
+        rows = self.conn.execute("SELECT domain, last_error FROM failover_state WHERE last_error IS NOT NULL").fetchall()
+        errors = [(new, domain) for domain, old in rows if (new := self._scrub(old)) != old]
+        self.conn.executemany("UPDATE failover_state SET last_error=? WHERE domain=?", errors)
+        n += len(errors)
         self.conn.commit()
         return n
 

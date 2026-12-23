@@ -6,6 +6,8 @@ import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
+from ..migrations import migrate
+
 MANUAL_HOLD = timedelta(hours=1)
 # Cloudflare reparte un par distinto de su bloque anycast (p. ej. 188.114.96.x/97.x) en cada
 # consulta, y un usuario puede recibir cualquiera: se vigilan todas las IPs vistas en este periodo.
@@ -13,21 +15,6 @@ MANUAL_HOLD = timedelta(hours=1)
 CF_IP_MEMORY = timedelta(hours=24)
 CF_IP_TOUCH = timedelta(hours=1)  # no reescribir la base de datos en cada consulta
 
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS failover_state (
-    domain TEXT PRIMARY KEY,
-    cf_ips TEXT NOT NULL DEFAULT '[]',     -- IPs de Cloudflare vistas en CF_IP_MEMORY: {ip: última vez} (antes, lista)
-    sim_backup INTEGER,                    -- modo simulación: 1/0 = el motor «cree» que está en el respaldo/Cloudflare; NULL = el DNS real
-    hold_until TEXT,                       -- pausa tras un cambio manual
-    paused INTEGER NOT NULL DEFAULT 0,     -- pausa por demasiados cambios: hasta reanudar a mano
-    clear_since TEXT,                      -- desde cuándo no hay señales de bloqueo
-    switches TEXT NOT NULL DEFAULT '[]',   -- marcas de tiempo de los cambios automáticos recientes
-    last_error TEXT,                       -- último fallo avisado (texto, para el panel)
-    hold_reason TEXT,                      -- motivo de la pausa: manual | mantenimiento | demasiados cambios
-    error_code TEXT                        -- tipo del último fallo avisado (para no repetirlo cada ciclo)
-);
-"""
 
 
 @dataclass
@@ -68,14 +55,7 @@ class EngineStore:
 
     def __init__(self, conn):
         self.conn = conn
-        cols = {r[1]: r[3] for r in self.conn.execute("PRAGMA table_info(failover_state)")}
-        if cols.get("sim_backup") == 1:  # primera versión: sim_backup NOT NULL; el estado se puede regenerar
-            self.conn.execute("DROP TABLE failover_state")
-        self.conn.executescript(SCHEMA)
-        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(failover_state)")}
-        for col in ("hold_reason", "error_code"):
-            if col not in cols:
-                self.conn.execute(f"ALTER TABLE failover_state ADD COLUMN {col} TEXT")
+        migrate(conn)
         self._cache: dict[str, DomainState] = {}
         self.reload()
 

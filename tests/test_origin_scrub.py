@@ -111,8 +111,7 @@ def test_scrub_history_is_idempotent(origins, tmp_path):
     events.add(actor="auto", kind="error", summary=f"failed: {ORIGIN}", dns_diff=[["example.com", ORIGIN, "x"]],
                signals=[f"source {ORIGIN6}"])
     events.add(actor="auto", kind="alert", summary="nothing to hide 198.51.100.7")
-    events.conn.execute("CREATE TABLE failover_state (domain TEXT PRIMARY KEY, last_error TEXT)")
-    events.conn.execute("INSERT INTO failover_state VALUES ('example.com', ?), ('example.net', NULL)",
+    events.conn.execute("INSERT INTO failover_state (domain, last_error) VALUES ('example.com', ?), ('example.net', NULL)",
                         (f"switch failed: {ORIGIN}",))
     events.scrubber = scrub.scrub_origin
     assert events.scrub_history() == 2

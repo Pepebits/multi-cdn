@@ -26,19 +26,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from .envfile import current as file_value
 from .i18n import tr
 from .managed_secrets import CREDENTIALS
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS secrets (
-    name TEXT PRIMARY KEY,
-    ciphertext BLOB NOT NULL,
-    hint TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS secret_meta (
-    key TEXT PRIMARY KEY,     -- env_error:<VAR>, env_cred:<provider>, env_seen:<VAR>, env_written_at
-    value TEXT NOT NULL
-);
-"""
+from .migrations import migrate
 
 
 @dataclass(frozen=True)
@@ -120,11 +108,7 @@ class SecretStore:
         self.fernet = Fernet(key)
         self.conn = sqlite3.connect(path, check_same_thread=False, timeout=10)
         self.conn.execute("PRAGMA journal_mode=WAL")
-        self.conn.executescript(SCHEMA)
-        if "source" not in {r[1] for r in self.conn.execute("PRAGMA table_info(secrets)")}:
-            # Before 0.3.1 everything in this table had been saved from the panel.
-            self.conn.execute("ALTER TABLE secrets ADD COLUMN source TEXT NOT NULL DEFAULT 'panel'")
-            self.conn.commit()
+        migrate(self.conn)
 
     def set(self, name: str, value: str, source: str = "panel") -> None:
         value = value.strip()

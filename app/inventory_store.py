@@ -15,49 +15,6 @@ from .i18n import tr, trn
 from .providers import backups as backup_cdns
 from .secrets_store import SecretStore
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS servers (
-    id TEXT PRIMARY KEY,
-    private_address TEXT
-);
-CREATE TABLE IF NOT EXISTS domains (
-    name TEXT PRIMARY KEY,
-    zone_id TEXT,
-    policy TEXT NOT NULL,
-    priority TEXT NOT NULL,
-    cloudflare_credential INTEGER,
-    gcore_credential INTEGER              -- legacy: mirrors domain_backups (gcore) so 0.4.x can still run on it
-);
-CREATE TABLE IF NOT EXISTS hostnames (
-    name TEXT PRIMARY KEY,
-    domain TEXT NOT NULL REFERENCES domains(name) ON DELETE CASCADE,
-    server TEXT NOT NULL,
-    backups TEXT NOT NULL,                -- unused since hostname_backups
-    gcore_target TEXT,                    -- legacy: mirrors hostname_backups (gcore)
-    cloudflare_record_id TEXT
-);
-"""
-
-# One row per backup CDN of a domain (position = the order they are tried) and per hostname.
-# Created and filled in one transaction (see _migrate_backups): run statement by statement.
-BACKUP_SCHEMA = ("""
-CREATE TABLE domain_backups (
-    domain TEXT NOT NULL REFERENCES domains(name) ON DELETE CASCADE ON UPDATE CASCADE,
-    provider TEXT NOT NULL,
-    position INTEGER NOT NULL DEFAULT 0,
-    credential INTEGER,
-    resource_id TEXT,
-    ssl_id TEXT,
-    cert_not_after TEXT,
-    PRIMARY KEY (domain, provider)
-)""", """
-CREATE TABLE hostname_backups (
-    hostname TEXT NOT NULL REFERENCES hostnames(name) ON DELETE CASCADE ON UPDATE CASCADE,
-    provider TEXT NOT NULL,
-    target TEXT NOT NULL,
-    PRIMARY KEY (hostname, provider)
-)""")
-
 _LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 
 
@@ -78,45 +35,7 @@ class InventoryStore:
         # Misma conexión que los secretos: los cambios que tocan ambos son atómicos y no se bloquean.
         self.conn = secrets.conn
         self.conn.execute("PRAGMA foreign_keys=ON")
-        self.conn.executescript(SCHEMA)
-        # migraciones de bases creadas con versiones anteriores
-        server_cols = {r[1] for r in self.conn.execute("PRAGMA table_info(servers)")}
-        if "tailscale" in server_cols and "private_address" not in server_cols:
-            self.conn.execute("ALTER TABLE servers RENAME COLUMN tailscale TO private_address")
-        for table, col, kind in (("domains", "cloudflare_credential", "INTEGER"), ("domains", "gcore_credential", "INTEGER"),
-                                 ("hostnames", "origin_kind", "TEXT"), ("hostnames", "tunnel_target", "TEXT"),
-                                 ("domains", "gcore_resource_id", "INTEGER"), ("domains", "gcore_ssl_id", "INTEGER"),
-                                 ("domains", "cert_not_after", "TEXT"), ("hostnames", "cname_target", "TEXT"),
-                                 ("hostnames", "failover", "INTEGER NOT NULL DEFAULT 1")):
-            if col not in {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}:
-                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
-        self.conn.commit()
-        self._migrate_backups()
         self.secrets = secrets
-
-    def _migrate_backups(self) -> None:
-        """Before several backups, Gcore's credential, resource and certificate were on the domain
-        row and its target on the hostname row. The new tables are created and filled in one
-        transaction: a process stopped half-way leaves neither, and the next start does it again.
-        BEGIN IMMEDIATE also keeps a second process (the CLI) from copying at the same time."""
-        self.conn.execute("BEGIN IMMEDIATE")
-        try:
-            if self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='domain_backups'").fetchone():
-                self.conn.rollback()
-                return
-            for statement in BACKUP_SCHEMA:
-                self.conn.execute(statement)
-            self.conn.execute(
-                "INSERT INTO domain_backups (domain, provider, position, credential, resource_id, ssl_id, cert_not_after)"
-                " SELECT name, 'gcore', 0, gcore_credential, CAST(gcore_resource_id AS TEXT), CAST(gcore_ssl_id AS TEXT),"
-                " cert_not_after FROM domains WHERE gcore_credential IS NOT NULL OR gcore_resource_id IS NOT NULL")
-            self.conn.execute(
-                "INSERT INTO hostname_backups (hostname, provider, target) SELECT name, 'gcore', gcore_target"
-                " FROM hostnames WHERE gcore_target IS NOT NULL AND gcore_target != ''")
-        except BaseException:
-            self.conn.rollback()
-            raise
-        self.conn.commit()
 
     # ---------- lectura ----------
     def is_empty(self) -> bool:

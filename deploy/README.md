@@ -554,9 +554,13 @@ sudo install -m 755 deploy/firewall/multicdn-firewall.sh /usr/local/sbin/ && sud
 ```
 
 **Pin or roll back** a version: set `MULTICDN_VERSION=0.3.5` (any published release) in `.env`
-and run `docker compose up -d`. Without it the panel follows `latest`. A database backup is
-taken daily; before going back across a release that changed the database, restore the backup
-made before upgrading.
+and run `docker compose up -d`. Without it the panel follows `latest`.
+
+**The database updates itself** when the new version starts, all at once or not at all: if
+something fails, it stays as it was. Its number says which changes it has had, and a version that
+does not know that number refuses to start on it rather than risk damaging it. So, before going
+back across a release whose [changelog](../CHANGELOG.md) says it changes the database, restore the
+copy made before updating (one is made daily; take another with `app.cli backup` before you update).
 
 From 0.3.0 or earlier to 0.3.2: run `deploy/install.sh` after `git pull`, as the user who will
 own the panel (not root): from now on the container runs as that user, so the script gives it

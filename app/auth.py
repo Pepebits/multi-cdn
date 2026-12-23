@@ -29,38 +29,6 @@ LOCK_FIRST, LOCK_REPEAT = timedelta(minutes=15), timedelta(hours=1)
 RECOVERY_CODES = 10
 
 RECOVERY_LOW = 2  # recovery codes left that already deserve a warning (and an open problem)
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    username TEXT NOT NULL UNIQUE,
-    pw_hash TEXT NOT NULL,
-    totp_secret BLOB,             -- cifrado con la clave maestra
-    totp_enabled INTEGER NOT NULL DEFAULT 0,
-    last_totp_step INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS sessions (
-    id_hash TEXT PRIMARY KEY,     -- sha256 del identificador de la cookie
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    stage TEXT NOT NULL,          -- pending | enroll | full
-    csrf TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    last_seen TEXT NOT NULL,
-    ip TEXT,
-    user_agent TEXT
-);
-CREATE TABLE IF NOT EXISTS login_attempts (
-    key TEXT PRIMARY KEY,         -- u:<usuario> | ip:<ip>
-    failures INTEGER NOT NULL,
-    locked_until TEXT,
-    lock_count INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS recovery_codes (
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    code_hash TEXT NOT NULL,
-    used_at TEXT
-);
-"""
 
 
 # ---------------------------------------------------------------- contraseña
@@ -159,7 +127,6 @@ class AuthStore:
         self.secrets = secrets_store
         self.conn = secrets_store.conn
         self.conn.execute("PRAGMA foreign_keys=ON")
-        self.conn.executescript(SCHEMA)
 
     # ---- usuarios
     def has_users(self) -> bool:

@@ -27,6 +27,7 @@ from .auth import PASSWORD_MIN, AuthStore
 from .config import load_dotenv
 from .db import EventStore
 from .i18n import tn, tnn
+from .migrations import DatabaseTooNew
 from .providers import backups
 from .secrets_store import SecretStore
 
@@ -258,4 +259,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except DatabaseTooNew as exc:
+        raise SystemExit(str(exc)) from None
