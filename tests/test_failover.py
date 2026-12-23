@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.engine import failover
+from app.engine import failover, rules, status_text, store, switching
 from app.signals.dnscheck import Resolution
 from app.signals.hayahora import parse_feed
 
@@ -46,7 +46,7 @@ def st(client, monkeypatch):
     async def ok(state_, name, provider):
         checks.append(name)
         return None
-    monkeypatch.setattr(failover, "check_backup", ok)
+    monkeypatch.setattr(switching, "check_backup", ok)
     state.checks = checks
     return state
 
@@ -81,7 +81,7 @@ def test_switches_on_block_and_returns_after_quiet_period(st):
 
 
 def test_preventive_switches_on_mass_block(st):
-    st.feed = feed(False, extra_blocked=failover.MASS_BLOCK)
+    st.feed = feed(False, extra_blocked=rules.MASS_BLOCK)
     run(st, T0)
     assert "bloqueo masivo" in switches(st)[0].summary
 
@@ -98,7 +98,7 @@ def test_stale_feed_or_disabled_engine_does_nothing(st):
 def test_failed_backup_check_keeps_cloudflare_and_alerts_once(st, monkeypatch):
     async def broken(state_, name, provider):
         return "example.com: HTTP 502 vía Gcore"
-    monkeypatch.setattr(failover, "check_backup", broken)
+    monkeypatch.setattr(switching, "check_backup", broken)
     st.feed = feed(True)
     run(st, T0)
     run(st, T0 + timedelta(minutes=2))
@@ -161,7 +161,7 @@ def test_manual_change_holds_automation(st, client):
     st.engine.save(es)
     run(st, now)  # en pausa: no vuelve aunque toque
     assert switches(st)[0].actor != "auto"
-    assert "pausa" in failover.describe(st, "example.com")["text"]
+    assert "pausa" in status_text.describe(st, "example.com")["text"]
     client.post("/dominios/example.com/automatico/reanudar")
     run(st, now + timedelta(seconds=1))
     assert switches(st)[0].actor == "auto" and switches(st)[0].transition == "GCORE → CF"
@@ -204,19 +204,19 @@ def test_remembered_ips_expire(st):
     assert eng.get("example.com").cf_ips == ["188.114.96.0", CF_IP]
     eng.remember_ips("example.com", [], now=T0 + timedelta(days=3))  # en Gcore: no olvida nada
     assert eng.get("example.com").cf_ips == ["188.114.96.0", CF_IP]
-    eng.remember_ips("example.com", [CF_IP], now=T0 + failover.CF_IP_MEMORY)
+    eng.remember_ips("example.com", [CF_IP], now=T0 + store.CF_IP_MEMORY)
     assert eng.get("example.com").cf_ips == [CF_IP]
     eng.reload()  # se guarda con la fecha y se vuelve a leer igual
-    assert eng.get("example.com").cf_seen == {CF_IP: T0 + failover.CF_IP_MEMORY}
+    assert eng.get("example.com").cf_seen == {CF_IP: T0 + store.CF_IP_MEMORY}
 
 
 def test_old_ip_list_format_is_read(tmp_path):
     import sqlite3
     conn = sqlite3.connect(tmp_path / "x.db")
-    failover.EngineStore(conn)
+    store.EngineStore(conn)
     conn.execute("INSERT INTO failover_state (domain, cf_ips) VALUES ('example.com', ?)", ('["188.114.96.3"]',))
     conn.commit()
-    assert failover.EngineStore(conn).get("example.com").cf_ips == ["188.114.96.3"]
+    assert store.EngineStore(conn).get("example.com").cf_ips == ["188.114.96.3"]
 
 
 def test_decide_uses_real_dns_outside_simulation(st):
@@ -224,11 +224,11 @@ def test_decide_uses_real_dns_outside_simulation(st):
     view = next(v for v in st.views() if v.name == "example.com")
     for h in view.hosts:
         h.provider = "gcore"
-    es = failover.DomainState("example.com", clear_since=T0 - timedelta(hours=1))
-    d = failover.decide(view, st.inventory.domains["example.com"], es, dry_run=False, mass=0, now=T0)
+    es = store.DomainState("example.com", clear_since=T0 - timedelta(hours=1))
+    d = rules.decide(view, st.inventory.domains["example.com"], es, dry_run=False, mass=0, now=T0)
     assert d.action == "return"
     es.clear_since = None
-    assert failover.decide(view, st.inventory.domains["example.com"], es, dry_run=False, mass=0, now=T0).action == "none"
+    assert rules.decide(view, st.inventory.domains["example.com"], es, dry_run=False, mass=0, now=T0).action == "none"
 
 
 def test_simulation_starts_from_real_dns(st):
@@ -247,9 +247,9 @@ def test_old_engine_table_is_migrated(tmp_path):
     conn.execute("CREATE TABLE failover_state (domain TEXT PRIMARY KEY, cf_ips TEXT NOT NULL DEFAULT '[]',"
                  " sim_backup INTEGER NOT NULL DEFAULT 0, hold_until TEXT, paused INTEGER NOT NULL DEFAULT 0,"
                  " clear_since TEXT, switches TEXT NOT NULL DEFAULT '[]', last_error TEXT)")
-    store = failover.EngineStore(conn)
-    store.save(failover.DomainState("example.com"))
-    assert failover.EngineStore(conn).get("example.com").sim_backup is None
+    engine = store.EngineStore(conn)
+    engine.save(store.DomainState("example.com"))
+    assert store.EngineStore(conn).get("example.com").sim_backup is None
 
 
 def test_cli_origin_secrets_fingerprints_caddy_file_and_rotation(tmp_path, monkeypatch, capsys):
@@ -284,7 +284,7 @@ def test_panel_shows_engine_state_and_global_switch(st, client):
     assert "Cambio automático:" in page and "Activo: cambia a Gcore" in page and "bloqueo masivo" in page
     assert "Política manual" in client.get("/dominios/example.net").text
     r = client.post("/ajustes/operacion/automatico", data={"enabled": "0"}, follow_redirects=True)
-    assert "Desactivado" in r.text and not failover.auto_enabled(st)
+    assert "Desactivado" in r.text and not rules.auto_enabled(st)
     assert "desactivado en Ajustes" in client.get("/dominios/example.com").text
 
 
@@ -395,14 +395,14 @@ def test_maintenance_pauses_automation_until_its_end(st, client):
 
 def test_maintenance_until_resumed_and_bad_duration(st, client):
     client.post("/dominios/example.com/automatico/mantenimiento", data={"horas": "0"})
-    assert failover.describe(st, "example.com")["text"] == "En mantenimiento hasta que lo reanudes"
+    assert status_text.describe(st, "example.com")["text"] == "En mantenimiento hasta que lo reanudes"
     st.feed = feed(True, datetime.now(UTC))
     run(st, datetime.now(UTC) + timedelta(days=30))
     assert not switches(st)
     r = client.post("/dominios/example.com/automatico/mantenimiento", data={"horas": "5"}, follow_redirects=True)
     assert "Duración no válida" in r.text
     client.post("/dominios/example.com/automatico/reanudar")
-    text = failover.describe(st, "example.com")["text"]
+    text = status_text.describe(st, "example.com")["text"]
     assert "pausa" not in text and "mantenimiento" not in text  # reanudado (y el motor ya actúa)
 
 
@@ -413,10 +413,10 @@ def test_engine_table_gets_hold_reason_column(tmp_path):
                  " sim_backup INTEGER, hold_until TEXT, paused INTEGER NOT NULL DEFAULT 0, clear_since TEXT,"
                  " switches TEXT NOT NULL DEFAULT '[]', last_error TEXT)")
     conn.execute("INSERT INTO failover_state (domain, paused) VALUES ('example.com', 1)")
-    store = failover.EngineStore(conn)
-    assert store.get("example.com").paused and store.get("example.com").hold_reason is None
-    store.maintenance("example.com", None)
-    assert failover.EngineStore(conn).get("example.com").hold_reason == "mantenimiento"
+    engine = store.EngineStore(conn)
+    assert engine.get("example.com").paused and engine.get("example.com").hold_reason is None
+    engine.maintenance("example.com", None)
+    assert store.EngineStore(conn).get("example.com").hold_reason == "mantenimiento"
 
 
 def test_change_indicator_propagating_then_done(st):
@@ -424,10 +424,10 @@ def test_change_indicator_propagating_then_done(st):
     st.resolutions = gcore
     st.events.add(actor="auto", kind="switch", domain="example.com", transition="GCORE → CF", summary="vuelta",
                   dns_diff=[["example.com", "CNAME → Gcore", "Cloudflare proxied"]])
-    c = failover.change_indicator(st, "example.com")
+    c = status_text.change_indicator(st, "example.com")
     assert c["kind"] == "propagating" and c["text"] == "Cambiando a Cloudflare… propagando DNS"
     st.resolutions = {h: Resolution(h, (CF_IP,), None, "cloudflare") for h in gcore}
-    assert failover.change_indicator(st, "example.com") is None  # propagado: nada que mostrar
+    assert status_text.change_indicator(st, "example.com") is None  # propagado: nada que mostrar
 
 
 def test_change_indicator_pending_return_and_preventive_match(st):
@@ -437,14 +437,14 @@ def test_change_indicator_pending_return_and_preventive_match(st):
     es = st.engine.get("example.com")
     es.clear_since = now - timedelta(minutes=10)
     st.engine.save(es)
-    c = failover.change_indicator(st, "example.com", now)
+    c = status_text.change_indicator(st, "example.com", now)
     assert c["kind"] == "pending" and c["text"] == f"Vuelta a Cloudflare prevista: {(es.clear_since + timedelta(minutes=20)):%H:%M} UTC"
     st.engine.maintenance("example.com", None)
-    assert failover.change_indicator(st, "example.com", now) is None  # en pausa: no se promete nada
+    assert status_text.change_indicator(st, "example.com", now) is None  # en pausa: no se promete nada
     st.engine.resume("example.com")
     st.resolutions = {h: Resolution(h, (CF_IP,), None, "cloudflare") for h in ("example.com", "www.example.com")}
     st.calendar = calendar_at(now + timedelta(hours=2))
-    c = failover.change_indicator(st, "example.com", now)
+    c = status_text.change_indicator(st, "example.com", now)
     assert c["target"] == "gcore" and "Cambio a Gcore previsto:" in c["text"] and "Celta Vigo – Levante" in c["text"]
     assert "Cambio a Gcore" in __import__("app.routes.common", fromlist=["x"]).templates.env.get_template("_macros.html").module.change_badge(c)
 
@@ -490,7 +490,7 @@ def test_same_failure_alerts_again_after_the_need_to_switch_ends(st, monkeypatch
 
     async def broken(state_, name, provider):
         return next(calls)
-    monkeypatch.setattr(failover, "check_backup", broken)
+    monkeypatch.setattr(switching, "check_backup", broken)
     errors = lambda: [e for e in st.events.list(limit=20) if e.kind == "error"]  # noqa: E731
     st.feed = feed(True)
     run(st, T0)
@@ -507,7 +507,7 @@ def test_same_failure_alerts_again_after_the_need_to_switch_ends(st, monkeypatch
 def test_hold_written_by_another_process_is_respected(st):
     """app.cli switch escribe la pausa desde otro proceso: el panel no la deshace."""
     import sqlite3
-    from app.engine.failover import EngineStore
+    from app.engine.store import EngineStore
     db_file = st.store.conn.execute("PRAGMA database_list").fetchone()[2]
     other = EngineStore(sqlite3.connect(db_file))
     other.manual_change("example.com", to_backup=False, simulated=True, now=T0)
@@ -519,7 +519,7 @@ def test_hold_written_by_another_process_is_respected(st):
 def _terminal(st):
     """The engine's store as app.cli opens it: another connection, its own cache."""
     import sqlite3
-    return failover.EngineStore(sqlite3.connect(st.store.conn.execute("PRAGMA database_list").fetchone()[2]))
+    return store.EngineStore(sqlite3.connect(st.store.conn.execute("PRAGMA database_list").fetchone()[2]))
 
 
 def test_dns_check_keeps_a_pause_written_by_the_terminal(st):
@@ -534,7 +534,7 @@ def test_terminal_switch_during_a_cycle_keeps_its_pause(st, monkeypatch):
     async def slow_check(state_, name, provider):
         _terminal(st).manual_change(name, to_backup=False, simulated=True, now=T0)
         return None
-    monkeypatch.setattr(failover, "check_backup", slow_check)
+    monkeypatch.setattr(switching, "check_backup", slow_check)
     st.feed = feed(True)
     run(st, T0)
     assert not switches(st) and st.engine.held_now("example.com", T0)
@@ -543,7 +543,7 @@ def test_terminal_switch_during_a_cycle_keeps_its_pause(st, monkeypatch):
 
 
 def test_pause_written_while_the_engine_switches_is_kept_with_the_switch(st, monkeypatch):
-    real = failover.switch_to_backup
+    real = switching.switch_to_backup
 
     async def switch(state_, name, provider):
         out = await real(state_, name, provider)
@@ -551,8 +551,8 @@ def test_pause_written_while_the_engine_switches_is_kept_with_the_switch(st, mon
         return out
 
     async def check(*_a): return None
-    monkeypatch.setattr(failover, "check_backup", check)
-    monkeypatch.setattr(failover, "switch_to_backup", switch)
+    monkeypatch.setattr(switching, "check_backup", check)
+    monkeypatch.setattr(switching, "switch_to_backup", switch)
     st.feed = feed(True)
     run(st, T0)
     saved = _terminal(st).get("example.com")
@@ -564,7 +564,7 @@ def test_maintenance_set_while_checking_gcore_stops_the_switch(st, monkeypatch):
     async def slow_check(state_, name, provider):
         state_.engine.maintenance(name, None)  # el usuario pausa mientras se comprueba Gcore
         return None
-    monkeypatch.setattr(failover, "check_backup", slow_check)
+    monkeypatch.setattr(switching, "check_backup", slow_check)
     st.feed = feed(True)
     run(st, T0)
     assert not switches(st)
@@ -574,14 +574,14 @@ def test_one_domain_error_does_not_stop_the_others(st, monkeypatch, caplog):
     st.store.set_credentials("example.net", st.creds.list("cloudflare")[0].id, None)
     st.reload()
     seen = []
-    real = failover.decide
+    real = rules.decide
 
     def picky(view, cfg, *a, **kw):
         seen.append(view.name)
         if view.name == "example.com":
             raise RuntimeError("boom")
         return real(view, cfg, *a, **kw)
-    monkeypatch.setattr(failover, "decide", picky)
+    monkeypatch.setattr(rules, "decide", picky)
     st.engine_ok_at = None
     run(st, T0)
     assert "example.com" in seen and st.engine_ok_at is None and "boom" in caplog.text
@@ -592,8 +592,8 @@ def test_switching_times_are_configurable(st, client):
         "match_lead_critical": "60", "return_after_critical": "10", "match_lead_medium": "90",
         "return_after_medium": "15", "match_lead_low": "90", "return_after_low": "15"}, follow_redirects=True)
     assert "Tiempos de cambio guardados" in r.text
-    assert failover.return_after(st, "critical") == timedelta(minutes=10)
-    assert failover.match_lead(st, "critical") == timedelta(minutes=60)
+    assert rules.return_after(st, "critical") == timedelta(minutes=10)
+    assert rules.match_lead(st, "critical") == timedelta(minutes=60)
     st.feed = feed(True)
     run(st, T0)
     st.feed = feed(False, T0 + timedelta(minutes=20))
@@ -604,7 +604,7 @@ def test_switching_times_are_configurable(st, client):
     bad = client.post("/ajustes/operacion/tiempos", data={"match_lead_critical": "5"}, follow_redirects=True)
     assert "Introduce minutos enteros" in bad.text or "deben estar entre" in bad.text
     client.post("/ajustes/operacion/tiempos", data={"reset": "1"})
-    assert failover.return_after(st, "critical") == timedelta(minutes=failover.DEFAULT_RETURN_AFTER["critical"])
+    assert rules.return_after(st, "critical") == timedelta(minutes=rules.DEFAULT_RETURN_AFTER["critical"])
 
 
 def test_delete_refuses_removing_gcore_resource_while_served_by_gcore(st, client, monkeypatch):
@@ -657,7 +657,7 @@ def not_ready(state):
 def test_auto_domain_that_cannot_switch_alerts_once_after_30_min(st):
     st.store.upsert_domain("example.net", policy="reactive", priority="low")
     st.reload()
-    assert failover.readiness(st, st.inventory.domains["example.net"]) == ["no_cf_credential", "no_zone", "not_prepared"]
+    assert rules.readiness(st, st.inventory.domains["example.net"]) == ["no_cf_credential", "no_zone", "not_prepared"]
     st.feed = feed(False)
     run(st, T0)
     run(st, T0 + timedelta(minutes=20))
@@ -668,7 +668,7 @@ def test_auto_domain_that_cannot_switch_alerts_once_after_30_min(st):
     assert len(evs) == 1 and evs[0].kind == "alert"
     assert evs[0].summary == ("El cambio automático no puede actuar en este dominio: sin credencial de Cloudflare, "
                               "sin zona de Cloudflare, sin preparar en ningún CDN de respaldo. Durante un bloqueo se quedaría en Cloudflare")
-    assert failover.describe(st, "example.net")["text"].startswith("No puede cambiar automáticamente: sin credencial")
+    assert status_text.describe(st, "example.net")["text"].startswith("No puede cambiar automáticamente: sin credencial")
     # A different reason alerts again
     cf_id = st.inventory.domains["example.com"].cloudflare_credential
     st.store.set_credentials("example.net", cf_id)
@@ -680,7 +680,7 @@ def test_auto_domain_that_cannot_switch_alerts_once_after_30_min(st):
     st.store.upsert_domain("example.net", policy="reactive", priority="low", zone_id="0" * 32)
     st.store.set_gcore("example.net", 34, 23, (T0 + timedelta(days=80)).isoformat(), "cl-test2.gcorecdn.com", ["example.net"])
     st.reload()
-    assert failover.readiness(st, st.inventory.domains["example.net"]) == []
+    assert rules.readiness(st, st.inventory.domains["example.net"]) == []
     run(st, T0 + timedelta(minutes=50))
     evs = not_ready(st)
     assert len(evs) == 3 and evs[0].kind == "config"
@@ -719,20 +719,20 @@ def test_return_restores_only_moved_hostnames(st):
     st.reload()
     # www resolves to the origin (exposed): only a manual return fixes it.
     st.resolutions = {"example.com": gc, "www.example.com": Resolution("www.example.com", ("192.0.2.10",), None, "origin")}
-    diff, _ = asyncio.run(failover.return_to_cloudflare(st, "example.com", only_switchable=True))
+    diff, _ = asyncio.run(switching.return_to_cloudflare(st, "example.com", only_switchable=True))
     assert [row[0] for row in diff] == ["example.com"]
-    diff, _ = asyncio.run(failover.return_to_cloudflare(st, "example.com"))
+    diff, _ = asyncio.run(switching.return_to_cloudflare(st, "example.com"))
     assert [row[0] for row in diff] == ["example.com", "www.example.com"]
     # Another target (not ours) is left alone; a flattened apex on Gcore counts as moved.
     other = Resolution("x", ("198.51.100.30",), None, "other")
     st.resolutions = {"example.com": other, "www.example.com": other}
     st.cf_live = {"example.com": {"to_backup": True, "target": "cl-test.gcorecdn.com"}}
-    diff, _ = asyncio.run(failover.return_to_cloudflare(st, "example.com", only_switchable=True))
+    diff, _ = asyncio.run(switching.return_to_cloudflare(st, "example.com", only_switchable=True))
     assert [row[0] for row in diff] == ["example.com"]
     # Simulation: nothing really moved, force_all simulates the switchable ones.
     st.cf_live = {}
     st.resolutions = {h: Resolution(h, (CF_IP,), None, "cloudflare") for h in ("example.com", "www.example.com")}
-    diff, _ = asyncio.run(failover.return_to_cloudflare(st, "example.com", force_all=True, only_switchable=True))
+    diff, _ = asyncio.run(switching.return_to_cloudflare(st, "example.com", force_all=True, only_switchable=True))
     assert [row[0] for row in diff] == ["example.com", "www.example.com"]
 
 
@@ -817,7 +817,7 @@ def test_domains_are_checked_at_the_same_time(st, monkeypatch):
                 return None
             await asyncio.sleep(0.01)
         return "the other domain's check never started"
-    monkeypatch.setattr(failover, "check_backup", both_must_start)
+    monkeypatch.setattr(switching, "check_backup", both_must_start)
     st.feed = feed(True)
     run(st, T0)
     assert sorted(started) == ["example.com", "example.net"]

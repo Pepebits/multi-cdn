@@ -12,9 +12,14 @@ import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from . import alerts, heartbeat
+from . import alerts, envfile, firewall_status, heartbeat
+from .auth import RECOVERY_LOW
+from .engine import rules
+from .env_sync import env_mismatches
 from .i18n import tr, trn
+from .notifier import failing_channels
 from .providers import backups as backup_cdns
+from .zone_watch import names
 
 
 @dataclass
@@ -66,15 +71,14 @@ def _alert_items(state, now: datetime) -> list[Problem]:
                                                 "would fail", label=label),
                                since, f"/ajustes/cuentas#cuenta-{cred_id}", _settings("Provider accounts")))
         elif key.startswith("auto_not_ready:"):
-            from .engine import failover
             name = key.removeprefix("auto_not_ready:")
             cfg = state.inventory.domains.get(name)
             if cfg is None:
                 continue
-            reasons = failover.reasons_text(failover.readiness(state, cfg))  # as of now, not when it was alerted
+            reasons = rules.reasons_text(rules.readiness(state, cfg))  # as of now, not when it was alerted
             text = (tr("{domain}: automatic switching cannot act ({reasons})", domain=name, reasons=reasons) if reasons
                     else tr("{domain}: automatic switching cannot act", domain=name))
-            codes = failover.readiness(state, cfg)
+            codes = rules.readiness(state, cfg)
             anchor = f"#{next(iter(backup_cdns.BACKUPS))}" if codes == ["not_prepared"] else "#config"
             out.append(Problem(key, "warn", text, since, _domain_href(name, anchor), name))
         elif key.startswith("not_in_feed:"):
@@ -103,7 +107,6 @@ def _alert_items(state, now: datetime) -> list[Problem]:
             out.append(Problem(key, "error", tr("{hostname} resolves to the origin IP: the server is exposed",
                                                 hostname=hostname), since, _domain_href(domain), domain))
         elif key.startswith("zone_exposed:"):
-            from .zone_watch import names
             name = key.removeprefix("zone_exposed:")
             out.append(Problem(key, "warn", tr("{domain}: other DNS records publish the server's IP: {records}", domain=name,
                                                records=names(data["fp"].split("|"))), since, _domain_href(name, "#zona"), name))
@@ -115,7 +118,6 @@ def _alert_items(state, now: datetime) -> list[Problem]:
             out.append(Problem(key, "warn", tr("{domain}: too many switches in 6 h, it stays on the backup CDN for now",
                                                domain=name), since, _domain_href(name), name))
         elif key.startswith("notify:"):
-            from .notifier import failing_channels
             if key.removeprefix("notify:") not in failing_channels(state):
                 continue
             channel = key.removeprefix("notify:").capitalize()
@@ -154,7 +156,6 @@ def _backup_alert(key: str, kind: str) -> tuple[str, str] | None:
 
 
 def _firewall_item(state, now: datetime) -> Problem | None:
-    from . import firewall_status
     status = firewall_status.read()
     problem = status.problem(now) if status else (state.events.get_value("firewall_problem") or None)
     if not problem:
@@ -187,8 +188,6 @@ def open_problems(state, now: datetime | None = None) -> list[Problem]:
                                                      result=beat.result),
                              beat.at, "/ajustes/notificaciones", _settings("Notifications")))
 
-    from .auth import RECOVERY_LOW
-    from .env_sync import env_mismatches
     for user in state.auth.list_users():
         left = state.auth.recovery_left(user.id)
         if user.totp_enabled and left <= RECOVERY_LOW:
@@ -202,7 +201,6 @@ def open_problems(state, now: datetime | None = None) -> list[Problem]:
                              tr("{label}: config/secrets.env could not be updated; on the next restart its value will "
                                 "replace the panel's", label=m["label"]),
                              None, "/ajustes/sistema#env", _settings("System")))
-    from . import envfile
     view = envfile.view()
     if view.configured and not view.readable:
         items.append(Problem("secrets-file", "error",

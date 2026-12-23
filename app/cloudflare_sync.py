@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 
 from . import alerts, scrub, zone_watch
-from .engine import failover
+from .engine import rules
 from .i18n import tn
 from .providers import backups
 from .providers import cloudflare as cf
@@ -54,9 +54,9 @@ def _match_check_due(state: State, name: str, now: datetime) -> bool:
     calendar, cfg, tried = state.calendar, state.inventory.domains[name], state.cf_tried_at.get(name)
     if calendar is None or calendar.is_stale(now) or tried is None or now - tried < CF_RECENT:
         return False
-    if not failover.eligible(cfg) or not failover.ready_backups(cfg):
+    if not rules.eligible(cfg) or not rules.ready_backups(cfg):
         return False
-    ahead = failover.match_lead(state, cfg.priority) + CF_BEFORE_MATCH
+    ahead = rules.match_lead(state, cfg.priority) + CF_BEFORE_MATCH
     return any(m.kickoff - ahead <= now < m.kickoff for m in calendar.matches)
 
 

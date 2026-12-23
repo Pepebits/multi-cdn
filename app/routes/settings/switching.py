@@ -8,7 +8,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse
 
 from ... import alerts, block_check, envparse
-from ...engine import failover
+from ...engine import rules
 from ...i18n import N_, tn, tnn, tr, trn
 from ...providers import backups
 from ...signals import globalping
@@ -43,7 +43,7 @@ def feed_reason_text(s: State, now: datetime | None = None) -> str:
     if reason is None:
         return tr("nothing going on")
     if reason == "match":
-        match = s.calendar.active(now, max(failover.match_lead(s, p) for p in failover.PRIORITIES)) if s.calendar else None
+        match = s.calendar.active(now, max(rules.match_lead(s, p) for p in rules.PRIORITIES)) if s.calendar else None
         if match is None or match.kickoff <= now:
             return tr("match in progress")
         minutes = int((match.kickoff - now).total_seconds() // 60)
@@ -85,19 +85,19 @@ def globalping_view(s: State) -> dict:
 @router.get("/ajustes/cambio", response_class=HTMLResponse)
 async def ajustes_cambio(request: Request):
     s = _state(request)
-    eligible = [n for n, d in s.inventory.domains.items() if failover.eligible(d)]
+    eligible = [n for n, d in s.inventory.domains.items() if rules.eligible(d)]
     on_gcore = {n for n, d in s.inventory.domains.items()
                 if any((r := s.resolutions.get(h.name)) and backups.is_backup(r.provider) for h in d.hostnames)}
     return _settings_page(
-        request, "cambio", "ajustes_cambio.html", dry_run_env=s.dry_run_env, auto_on=failover.auto_enabled(s),
+        request, "cambio", "ajustes_cambio.html", dry_run_env=s.dry_run_env, auto_on=rules.auto_enabled(s),
         auto_count=len(eligible), auto_on_gcore=len(on_gcore & set(eligible)),
         calendar=s.calendar, calendar_error=s.calendar_error, fd=s.secrets.status("football_data_token"),
         now=datetime.now(UTC),
-        timings={p: {"match_lead": int(failover.match_lead(s, p).total_seconds() // 60),
-                     "return_after": int(failover.return_after(s, p).total_seconds() // 60),
-                     "default_lead": failover.DEFAULT_MATCH_LEAD[p], "default_wait": failover.DEFAULT_RETURN_AFTER[p]}
-                 for p in failover.PRIORITIES},
-        limits=failover.TIMING_LIMITS, feed_options=[(v, feed_option_label(v)) for v in FEED_INTERVAL_OPTIONS],
+        timings={p: {"match_lead": int(rules.match_lead(s, p).total_seconds() // 60),
+                     "return_after": int(rules.return_after(s, p).total_seconds() // 60),
+                     "default_lead": rules.DEFAULT_MATCH_LEAD[p], "default_wait": rules.DEFAULT_RETURN_AFTER[p]}
+                 for p in rules.PRIORITIES},
+        limits=rules.TIMING_LIMITS, feed_options=[(v, feed_option_label(v)) for v in FEED_INTERVAL_OPTIONS],
         feed_idle=s.events.get_setting("feed_interval"), feed_now=feed_interval(s, quiet=True),
         feed_why=feed_reason_text(s),
         cf_options=[(v, hours_label(v)) for v in CLOUDFLARE_INTERVAL_OPTIONS], cf_interval=s.events.get_setting("cloudflare_interval"),
@@ -112,23 +112,23 @@ async def tiempos_guardar(request: Request):
     url = request.url_for("ajustes_cambio")
     form = await request.form()
     values = {}
-    for kind, (lo, hi) in failover.TIMING_LIMITS.items():
-        for p in failover.PRIORITIES:
+    for kind, (lo, hi) in rules.TIMING_LIMITS.items():
+        for p in rules.PRIORITIES:
             if form.get("reset"):
-                values[(kind, p)] = failover.TIMING_DEFAULTS[kind][p]
+                values[(kind, p)] = rules.TIMING_DEFAULTS[kind][p]
                 continue
             try:
-                minutes = int(str(form.get(failover.timing_key(kind, p), "")))
+                minutes = int(str(form.get(rules.timing_key(kind, p), "")))
             except ValueError:
                 return _card(url, "tiempos", error=tr("Enter whole minutes"))
             if not lo <= minutes <= hi:
                 return _card(url, "tiempos", error=tr("Times must be between {lo} and {hi} min", lo=lo, hi=hi))
             values[(kind, p)] = minutes
     for (kind, p), minutes in values.items():
-        s.events.set_value(failover.timing_key(kind, p), str(minutes))
+        s.events.set_value(rules.timing_key(kind, p), str(minutes))
     summary = "; ".join(tn("{priority}: {lead} min before a match, back after {wait} min without blocks",
                            priority=tn(PRIORITY_NAME[p]), lead=values[("match_lead", p)], wait=values[("return_after", p)])
-                        for p in failover.PRIORITIES)
+                        for p in rules.PRIORITIES)
     s.events.add(actor=_actor(request), kind="config", summary=tn("Switching times: {summary}", summary=summary))
     return _card(url, "tiempos", ok=tr("Default switching times restored") if form.get("reset") else tr("Switching times saved"))
 

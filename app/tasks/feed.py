@@ -6,7 +6,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from .. import alerts, i18n
-from ..engine import failover
+from ..engine import rules
 from ..i18n import tn
 from ..providers import backups
 from ..signals import hayahora
@@ -65,7 +65,7 @@ def feed_mode(state: State, now: datetime | None = None) -> tuple[int, str | Non
         reason = "feed"
     elif calendar is None or calendar.is_stale(now):
         reason = "calendar"
-    elif calendar.active(now, max(failover.match_lead(state, p) for p in failover.PRIORITIES)):
+    elif calendar.active(now, max(rules.match_lead(state, p) for p in rules.PRIORITIES)):
         reason = "match"
     elif any(backups.is_backup(r.provider) for r in state.resolutions.values()) \
             or any(state.engine.get(n).sim_backup for n in state.inventory.domains):

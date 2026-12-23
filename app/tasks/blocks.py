@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from .. import event_codes
-from ..engine import failover
+from ..engine import rules
 from ..i18n import tn, tnn
 from ..providers import backups
 from ..state import State
@@ -42,12 +42,12 @@ def check_block_transitions(state: State, now: datetime | None = None) -> None:
     pending_cf = any(d.cloudflare_credential and d.zone_id for d in state.inventory.domains.values())
     if pending_cf and state.cf_sync_at is None:
         return  # esperar a leer los registros reales (p. ej. un apex aplanado hacia un respaldo)
-    auto = failover.auto_enabled(state)
+    auto = rules.auto_enabled(state)
     for d in state.views():
         blocked = d.blocked_count > 0
         cfg = state.inventory.domains[d.name]
-        ready = failover.ready_backups(cfg)
-        is_auto = auto and failover.eligible(cfg) and bool(ready)
+        ready = rules.ready_backups(cfg)
+        is_auto = auto and rules.eligible(cfg) and bool(ready)
         first = backups.label(ready[0]) if ready else tn("a backup CDN")
         if blocked:
             state.block_clear_since.pop(d.name, None)
@@ -74,9 +74,9 @@ def check_block_transitions(state: State, now: datetime | None = None) -> None:
             if d.status in ("cloudflare", "unknown"):
                 summary = tn("Block ended on its Cloudflare IPs")
             elif is_auto:
-                mins = int(failover.return_after(state, cfg.priority).total_seconds() // 60)
+                mins = int(rules.return_after(state, cfg.priority).total_seconds() // 60)
                 calendar = state.calendar
-                match = (calendar.active(now, failover.match_lead(state, cfg.priority))
+                match = (calendar.active(now, rules.match_lead(state, cfg.priority))
                          if calendar and not calendar.is_stale(now) and cfg.policy == "preventive" else None)
                 if match:  # the match window keeps it on the backup: say so instead of promising a return
                     summary = tn("Block ended on its Cloudflare IPs; it stays on {cdn} during the {match} match, "

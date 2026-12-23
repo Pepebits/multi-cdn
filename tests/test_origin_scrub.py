@@ -8,7 +8,7 @@ import pytest
 
 from app import backup_setup, certs, scrub
 from app.db import EventStore
-from app.engine import failover
+from app.engine import failover, switching
 from app.providers import gcore
 from tests.test_failover import T0, feed
 
@@ -71,7 +71,7 @@ def test_engine_last_error_is_scrubbed(make_client, monkeypatch):
 
     async def broken(state_, name, provider):
         return f"origin {ORIGIN} refused the connection"
-    monkeypatch.setattr(failover, "check_backup", broken)
+    monkeypatch.setattr(switching, "check_backup", broken)
     state.feed = feed(True)
     asyncio.run(failover.evaluate(state, now=T0))
     assert "[origin IP]" in state.engine.get("example.com").last_error

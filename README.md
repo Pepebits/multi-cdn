@@ -176,11 +176,20 @@ tests only use `example.com` and documentation IPs.
 Where things live:
 
 - `app/main.py`: creates the app, starts the background tasks and applies the security middleware.
-- `app/routes/`: the pages, one module per section (`domains`, `settings`, `auth`…).
-- `app/tasks.py`: background tasks that read the feed, DNS, Cloudflare and the match calendar.
+- `app/routes/`: the pages, one module per section (`domains`, `history`, `auth`…);
+  `routes/settings/` has one per settings tab.
+- `app/engine/`: automatic switching. `rules` decides, `switching` changes the DNS and checks the
+  backups, `store` keeps the state of each domain, `failover` runs each cycle with its safeguards
+  and `status_text` explains it in the panel.
+- `app/tasks/`: background tasks, one module per subject; `schedule` lists what runs and how often.
+- `app/cloudflare_sync.py`: when and how the Cloudflare zones are read.
 - `app/block_check.py`: the optional second source of block data (Globalping). It only alerts.
 - `app/state.py`: the state they share.
-- `app/engine/failover.py`: the switching engine.
+- `app/providers/` and `app/signals/`: the APIs of the CDNs, and the sources of block, DNS and
+  match data.
+
+Modules do not import each other in a circle, and only `main.py` imports the routes:
+`tests/test_architecture.py` checks both.
 
 New and changed code, comments and identifiers are in English. Older Spanish comments are
 translated when their code is touched. URLs and form field names stay as they are, because

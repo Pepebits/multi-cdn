@@ -10,7 +10,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
 from .. import i18n
-from ..engine import failover
+from ..engine import rules
 from ..usage import human as human_bytes
 from ..i18n import N_, tr
 from ..providers import backups
@@ -114,7 +114,7 @@ async def estadisticas(request: Request, dias: int = 7):
     matches, match_note = await _stats_matches(s, start, end)
     bands = [(m.kickoff, m.kickoff + match_calendar.MATCH_LENGTH, f"{m.competition}: {m.name}") for m in matches]
     series = stats.mass_series(s.feed, start, end, step) if s.feed else []
-    mass_hours = sum(step.total_seconds() for _, v in series if v >= failover.MASS_BLOCK) / 3600
+    mass_hours = sum(step.total_seconds() for _, v in series if v >= rules.MASS_BLOCK) / 3600
 
     known = s.engine.known_ips()
     rows, episodes = [], []

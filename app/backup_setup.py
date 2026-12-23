@@ -12,7 +12,8 @@ import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-from . import certs, event_codes
+from . import certs, event_codes, usage
+from .engine import rules, switching
 from .i18n import format_when, notify_lang, tn, tnn, tr
 from .origin_auth import fingerprint, origin_secret
 from .providers import backups, edge
@@ -140,8 +141,7 @@ async def _prepare(state, name: str, job: Job, renewal: bool = False) -> None:
             ok, msg = False, f"{n}: {type(exc).__name__}"
         job.log(msg, "ok" if ok else "warn")
 
-    from .engine.failover import origin_rejects
-    if problem := await origin_rejects(state, state.inventory.domains[name], provider):
+    if problem := await switching.origin_rejects(state, state.inventory.domains[name], provider):
         job.log(problem, "error")  # prepared, but every visitor would get 403 through it
 
     code = None
@@ -162,8 +162,6 @@ async def _prepare(state, name: str, job: Job, renewal: bool = False) -> None:
 async def _warn_tls_domains(state, provider: str, token: str, names: list[str], job: Job) -> None:
     """A CDN that charges per TLS domain (Fastly): say so before adding more than the plan includes.
     Only a warning: the user decides whether a backup is worth it."""
-    from . import usage
-
     adapter = backups.adapter(provider)
     plan = usage.allowance(state.events, provider) if provider in usage.PUBLISHED else None
     if plan is None or plan.tls_domains is None or not hasattr(adapter, "tls_hostnames"):
@@ -240,7 +238,6 @@ RENEW_DEFER_UNTIL = timedelta(days=7)
 def renewal_busy(state, name: str, provider: str, now: datetime | None = None) -> str | None:
     """Why renewing this domain on this CDN should wait (it updates the resource, which then
     propagates for a few minutes and would make a switch fail its check), or None."""
-    from .engine import failover
     now = now or datetime.now(UTC)
     cfg = state.inventory.domains[name]
     if name in state.blocked_domains:
@@ -249,7 +246,7 @@ def renewal_busy(state, name: str, provider: str, now: datetime | None = None) -
     if view is not None and view.status == provider:
         return tn("it is being served by {cdn}", cdn=backups.label(provider))
     calendar = state.calendar
-    if calendar is not None and not calendar.is_stale(now) and calendar.active(now, failover.match_lead(state, cfg.priority)):
+    if calendar is not None and not calendar.is_stale(now) and calendar.active(now, rules.match_lead(state, cfg.priority)):
         return tn("a match is on or about to start")
     return None
 

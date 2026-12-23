@@ -77,7 +77,7 @@ def _no_switch() -> str:
 
 
 async def status(out=print) -> int:
-    from .engine import failover
+    from .engine import rules
 
     state = _state()
     try:
@@ -86,8 +86,8 @@ async def status(out=print) -> int:
         for d in state.views():
             out(f"\n{d.name}  ·  {d.status_label}")
             cfg = state.inventory.domains[d.name]
-            if failover.auto_enabled(state) and cfg.policy != "manual" and (codes := failover.readiness(state, cfg)):
-                out("  " + tn("automatic switching NOT ready: {reasons}", reasons=failover.reasons_text(codes, tn)))
+            if rules.auto_enabled(state) and cfg.policy != "manual" and (codes := rules.readiness(state, cfg)):
+                out("  " + tn("automatic switching NOT ready: {reasons}", reasons=rules.reasons_text(codes, tn)))
             for h in d.hosts:
                 out(f"  {h.name:34} {h.provider_label:18} {h.dns_text}{'' if h.failover else _no_switch()}")
         return 0
@@ -97,7 +97,7 @@ async def status(out=print) -> int:
 
 async def switch(name: str, target: str, *, assume_yes: bool = False, force: bool = False,
                  out=print, ask=input) -> int:
-    from .engine import failover
+    from .engine import switching
 
     if target not in TARGETS:
         out(tn("Invalid target: {target} ({targets})", target=target, targets=", ".join(TARGETS)))
@@ -117,7 +117,7 @@ async def switch(name: str, target: str, *, assume_yes: bool = False, force: boo
         to_backup = backups.is_backup(target)
         if to_backup:
             out(tn("Checking that {cdn} serves the domain…", cdn=TARGETS[target]))
-            problem = await failover.check_backup(state, name, target)
+            problem = await switching.check_backup(state, name, target)
             if problem:
                 out(tn("WARNING: {problem}", problem=problem))
                 if not force:
@@ -130,16 +130,16 @@ async def switch(name: str, target: str, *, assume_yes: bool = False, force: boo
                                      target=TARGETS[target])).strip() != name:
             out(tn("Cancelled: nothing has changed"))
             return 1
-        on_backup = bool(failover.current_backup(state, domain)
+        on_backup = bool(switching.current_backup(state, domain)
                          or (state.dry_run and state.engine.get(name).sim_backup))
-        source = failover.backup_in_use(state, domain, name) if on_backup or not to_backup else "cloudflare"
+        source = switching.backup_in_use(state, domain, name) if on_backup or not to_backup else "cloudflare"
         try:
             if to_backup:
-                diff, simulated = await failover.switch_to_backup(state, name, target)
+                diff, simulated = await switching.switch_to_backup(state, name, target)
             else:
-                diff, simulated = await failover.return_to_cloudflare(
+                diff, simulated = await switching.return_to_cloudflare(
                     state, name, force_all=state.dry_run and state.engine.get(name).sim_backup is True)
-        except failover.SwitchFailed as exc:
+        except switching.SwitchFailed as exc:
             state.events.add(actor="cli", kind="error", domain=name, summary=tn("Switch from the terminal failed: {error}", error=exc),
                              dns_diff=exc.diff)
             out(tn("ERROR: {error}", error=exc))
@@ -149,7 +149,7 @@ async def switch(name: str, target: str, *, assume_yes: bool = False, force: boo
             return 0
         state.engine.manual_change(name, to_backup=to_backup, simulated=simulated)
         if simulated and to_backup:
-            failover.remember_simulated(state, name, target)
+            switching.remember_simulated(state, name, target)
         transition = backups.transition_between(source, target)
         state.events.add(actor="cli", kind="switch", domain=name, transition=transition,
                          summary=tn("Manual switch to {target} from the terminal", target=TARGETS[target]),

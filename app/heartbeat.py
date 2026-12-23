@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 
+from .engine import rules
 from .i18n import N_, tn
 
 INTERVAL = 300
@@ -33,8 +34,7 @@ ENGINE_MAX = timedelta(minutes=10)
 
 
 def _engine_should_run(state) -> bool:
-    from .engine import failover
-    return failover.auto_enabled(state) and any(failover.eligible(d) for d in state.inventory.domains.values())
+    return rules.auto_enabled(state) and any(rules.eligible(d) for d in state.inventory.domains.values())
 
 
 def _needs_cf(state) -> list[str]:

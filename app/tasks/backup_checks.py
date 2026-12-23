@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from .. import alerts
-from ..engine import failover
+from ..engine import rules, switching
 from ..i18n import tn
 from ..providers import backups
 from ..state import State
@@ -26,7 +26,7 @@ async def watch_backups(state: State, now: datetime | None = None) -> None:
                 alerts.clear(state, key, now=now)  # not on this CDN: nothing to report
                 continue
             cdn = backups.label(provider)
-            problem = await failover.check_backup(state, view.name, provider)
+            problem = await switching.check_backup(state, view.name, provider)
             if problem:
                 alerts.problem(state, key, tn("{cdn} is not serving {domain}: {problem}", cdn=cdn, domain=view.name,
                                               problem=problem),
@@ -46,7 +46,7 @@ def backup_ready_interval(state: State) -> int:
 async def check_backup_ready(state: State, name: str, provider: str, now: datetime | None = None) -> str | None:
     """Could this backup CDN serve the domain right now? The pre-switch checks (resource active,
     edge resolves, HTTPS answers with the real hostname, edge not blocked), without touching DNS."""
-    problem = await failover.check_backup(state, name, provider)
+    problem = await switching.check_backup(state, name, provider)
     state.backup_ready[(name, provider)] = (now or datetime.now(UTC), problem)
     return problem
 
@@ -57,7 +57,7 @@ async def check_backup_readiness(state: State, now: datetime | None = None) -> N
     now = now or datetime.now(UTC)
     for view in state.views():
         cfg = state.inventory.domains[view.name]
-        ready = failover.ready_backups(cfg)
+        ready = rules.ready_backups(cfg)
         for provider in backups.BACKUPS:
             key = f"{provider}_ready:{view.name}"
             if provider not in ready or view.status == provider:

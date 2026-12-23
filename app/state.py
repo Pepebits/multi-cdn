@@ -18,7 +18,7 @@ from .auth import AuthStore
 from .config import Domain, Inventory
 from .credentials import CredentialStore
 from .db import EventStore
-from .engine.failover import EngineStore
+from .engine.store import EngineStore
 from .inventory_store import InventoryStore
 from .providers.cloudflare import CloudflareDNS
 from .secrets_store import SecretStore

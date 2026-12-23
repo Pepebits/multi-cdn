@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
-from ..engine import failover
+from ..engine import rules, status_text
 from ..problems import open_problems
 from ..providers import backups
 from ..state import State
@@ -46,14 +46,14 @@ async def resumen(request: Request):
     domains = s.views()
     now = datetime.now(UTC)
     # In its window: from the preventive lead before the kickoff, not only while it is played.
-    match_now = s.calendar.active(now, failover.match_lead(s, "critical")) if s.calendar else None
+    match_now = s.calendar.active(now, rules.match_lead(s, "critical")) if s.calendar else None
     steps = getting_started(s, domains)
     return templates.TemplateResponse(request, "resumen.html", _common(
         request, "resumen",
         domains=domains,
         exposed=[d for d in domains if d.status == "origin"],
-        changes={d.name: failover.change_indicator(s, d.name) for d in domains},
-        autos={d.name: failover.describe(s, d.name) for d in domains},
+        changes={d.name: status_text.change_indicator(s, d.name) for d in domains},
+        autos={d.name: status_text.describe(s, d.name) for d in domains},
         events=s.events.list(limit=5),
         origin_configured=bool(s.inventory.origin_ips),
         origin_health=list(s.origin_health.values()),

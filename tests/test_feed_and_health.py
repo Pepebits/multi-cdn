@@ -11,6 +11,7 @@ import pytest
 from app import alerts, heartbeat
 from app import main as app_main
 from app import cloudflare_sync
+from app.engine import rules
 from app.tasks import backup_checks
 from app.tasks import dns as dns_task
 from app.tasks import feed as feed_task
@@ -109,7 +110,7 @@ def test_feed_interval_idle_and_setting(quiet, client):
 
 
 def test_feed_interval_fast_conditions(quiet):
-    lead_max = max(feed_task.failover.match_lead(quiet, p) for p in feed_task.failover.PRIORITIES)
+    lead_max = max(rules.match_lead(quiet, p) for p in rules.PRIORITIES)
     cases = []
     quiet.feed_error = "ConnectError: x"
     cases.append(feed_task.feed_interval(quiet, T0))
@@ -235,7 +236,7 @@ def test_feed_format_alert_says_why(client):
 @pytest.fixture
 def ready_state(client, monkeypatch):
     """example.com prepared on Gcore and on Cloudflare; check_backup answers from `result`."""
-    from app.engine import failover
+    from app.engine import switching
     from app.signals.dnscheck import Resolution
     state = client.app.state.mc
     state.store.set_gcore("example.com", 33, 22, (T0 + timedelta(days=80)).isoformat(), "cl-test.gcorecdn.com",
@@ -247,7 +248,7 @@ def ready_state(client, monkeypatch):
     async def check(state_, name, provider):
         result["calls"].append(name)
         return result["problem"]
-    monkeypatch.setattr(failover, "check_backup", check)
+    monkeypatch.setattr(switching, "check_backup", check)
     state.result = result
     return state
 
@@ -335,7 +336,7 @@ def test_engine_passes_the_switched_hostnames_to_its_callback(client, monkeypatc
 # ---------------------------------------------------------------- Gcore while it serves
 
 def test_gcore_watch_alerts_on_the_second_failure_and_recovers(client, monkeypatch):
-    from app.engine import failover
+    from app.engine import switching
     from app.signals.dnscheck import Resolution
     state = client.app.state.mc
     state.store.set_gcore("example.com", 33, 22, (T0 + timedelta(days=80)).isoformat(), "cl-test.gcorecdn.com",
@@ -347,7 +348,7 @@ def test_gcore_watch_alerts_on_the_second_failure_and_recovers(client, monkeypat
 
     async def check(state_, name, provider):
         return result[0]
-    monkeypatch.setattr(failover, "check_backup", check)
+    monkeypatch.setattr(switching, "check_backup", check)
     asyncio.run(backup_checks.watch_backups(state, now=T0))
     assert not summaries(state, "error")  # one failed check is not enough
     asyncio.run(backup_checks.watch_backups(state, now=T0 + timedelta(minutes=5)))
@@ -362,7 +363,7 @@ def test_gcore_watch_alerts_on_the_second_failure_and_recovers(client, monkeypat
 
 
 def test_gcore_watch_skips_domains_on_cloudflare(client, monkeypatch):
-    from app.engine import failover
+    from app.engine import switching
     from app.signals.dnscheck import Resolution
     state = client.app.state.mc
     state.resolutions = {h: Resolution(h, (CF_IP,), None, "cloudflare") for h in ("example.com", "www.example.com")}
@@ -370,7 +371,7 @@ def test_gcore_watch_skips_domains_on_cloudflare(client, monkeypatch):
 
     async def check(state_, name, provider):
         called.append(name)
-    monkeypatch.setattr(failover, "check_backup", check)
+    monkeypatch.setattr(switching, "check_backup", check)
     asyncio.run(backup_checks.watch_backups(state, now=T0))
     assert called == []
 

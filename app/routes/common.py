@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
 from .. import envfile, event_codes, i18n, proxy, scrub
-from ..engine import failover
+from ..engine import status_text
 from ..usage import human as human_bytes
 from ..usage import human_count, money
 from ..i18n import N_, tn, tr
@@ -163,7 +163,7 @@ def state_version(s: State) -> str:
     import hashlib
     domains = s.views()
     parts = [f"{d.name}:{d.status}:{','.join(h.provider for h in d.hosts)}:{','.join(r.state for r in d.isp_rows)}"
-             f":{(failover.change_indicator(s, d.name) or {}).get('text', '')}" for d in domains]
+             f":{(status_text.change_indicator(s, d.name) or {}).get('text', '')}" for d in domains]
     last = s.events.list(limit=1)
     parts += [str(s.feed.last_update if s.feed else ""), str(last[0].id if last else 0),
               str({k: (j.done, len(j.lines)) for k, j in s.jobs.items()})]
