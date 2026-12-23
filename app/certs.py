@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import os
+import signal
 import sys
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,6 +22,9 @@ from cryptography import x509
 from .i18n import format_when, tn, tr
 
 CERTBOT = Path(sys.executable).parent / "certbot"
+# Seconds: the DNS hook waits up to 2 min for each host (acme_hook.PROPAGATION_TIMEOUT).
+CERTBOT_BASE, CERTBOT_PER_HOST = 300, 240
+STOP_GRACE = 30
 
 
 @dataclass
@@ -46,6 +51,22 @@ def read_cert(cert_name: str) -> IssuedCert | None:
     except x509.ExtensionNotFound:
         names = []
     return IssuedCert(fullchain, (live / "privkey.pem").read_text(), cert.not_valid_after_utc, sorted(names))
+
+
+async def _stop(proc: asyncio.subprocess.Process) -> None:
+    """Ends certbot if it is still running (a timeout, or the panel is stopping), with its hooks: it
+    first gets the chance to remove its challenge record."""
+    if proc.returncode is not None:
+        return
+    with suppress(ProcessLookupError):
+        proc.terminate()
+    try:
+        await asyncio.wait_for(proc.wait(), STOP_GRACE)
+    except TimeoutError:
+        pass
+    with suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    await proc.wait()
 
 
 async def issue(cert_name: str, hostnames: list[str], cloudflare_token: str, log) -> IssuedCert:
@@ -76,8 +97,14 @@ async def issue(cert_name: str, hostnames: list[str], cloudflare_token: str, log
                         "PYTHONPATH": str(Path(__file__).resolve().parent.parent)}
     log(tr("Requesting a certificate for {hosts} (DNS-01 on Cloudflare, ~1 min)", hosts=", ".join(hostnames)))
     proc = await asyncio.create_subprocess_exec(*args, env=env, stdout=asyncio.subprocess.PIPE,
-                                                stderr=asyncio.subprocess.STDOUT)
-    out, _ = await proc.communicate()
+                                                stderr=asyncio.subprocess.STDOUT, start_new_session=True)
+    limit = CERTBOT_BASE + CERTBOT_PER_HOST * len(hostnames)
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), limit)
+    except TimeoutError:
+        raise RuntimeError(tn("certbot did not finish in {minutes} min and was stopped", minutes=limit // 60)) from None
+    finally:
+        await _stop(proc)
     if proc.returncode != 0:
         tail = "\n".join(out.decode(errors="replace").strip().splitlines()[-6:])
         raise RuntimeError(tn("certbot failed:\n{output}", output=tail))

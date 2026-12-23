@@ -105,3 +105,34 @@ def test_staging_and_contact_email_options(certbot, monkeypatch):
     args = json.loads(certbot["calls"].read_text())["args"]
     assert "--staging" in args and args[args.index("-m") + 1] == "ops@example.com"
     assert os.environ.get("MULTICDN_ACME_CF_TOKEN") is None  # only in the child's environment
+
+
+@pytest.mark.parametrize("deaf", [False, True])
+def test_a_certbot_that_hangs_is_stopped_with_its_hooks(certbot, monkeypatch, tmp_path, deaf):
+    import os
+    import time
+    pids = tmp_path / "pids"
+    certs.CERTBOT.write_text(f"""#!{sys.executable}
+import os, signal, subprocess, time
+if {deaf}:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+hook = subprocess.Popen(["sleep", "60"])
+open({str(pids)!r}, "w").write(f"{{os.getpid()}} {{hook.pid}}")
+time.sleep(60)
+""")
+    monkeypatch.setattr(certs, "CERTBOT_BASE", 1)
+    monkeypatch.setattr(certs, "CERTBOT_PER_HOST", 0)
+    monkeypatch.setattr(certs, "STOP_GRACE", 0.5)
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match="certbot"):
+        issue()
+    assert time.monotonic() - started < 10
+
+    def alive(pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+    time.sleep(0.2)
+    assert not any(alive(int(p)) for p in pids.read_text().split())
