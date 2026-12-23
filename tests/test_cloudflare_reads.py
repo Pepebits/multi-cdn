@@ -8,6 +8,7 @@ import pytest
 
 from app import alerts, tasks
 from app.engine import failover
+from app.signals.calendar import Calendar, Match
 from app.signals.dnscheck import Resolution
 
 T0 = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
@@ -138,3 +139,19 @@ def test_the_zone_is_read_before_leaving_cloudflare(api, monkeypatch):
     before = len(api.reads)
     asyncio.run(failover._read_before_switch(api, "example.com"))  # just read
     assert len(api.reads) == before
+
+
+def test_a_match_close_reads_once_more_so_a_failing_token_shows_in_time(api, monkeypatch):
+    kickoff = T0 + timedelta(hours=14)  # the read of the day was 9 h before the check
+    api.calendar = Calendar([Match("LaLiga", "Home", "Away", kickoff + timedelta(hours=h), "") for h in (0, 1, 2)], fetched_at=T0)
+    minutes(api, 1)
+    assert minutes(api, 20 * 60) == 0  # no backup ready: the match changes nothing
+    monkeypatch.setattr(failover, "ready_backups", lambda cfg: ["gcore"])
+    api.calendar.matches = [Match("LaLiga", "Home", "Away", Clock.current + timedelta(hours=h), "") for h in (10, 11, 12)]
+    api.cf_tried_at["example.com"] = start = Clock.current
+    before = len(api.reads)
+    minutes(api, 13 * 60)
+    (read,) = api.reads[before:]  # three matches in a row: one read
+    lead = failover.match_lead(api, api.inventory.domains["example.com"].priority)
+    assert timedelta(0) <= read - (start + timedelta(hours=10) - lead - tasks.CF_BEFORE_MATCH) <= timedelta(hours=2)
+    assert read <= start + timedelta(hours=10) - lead - timedelta(hours=1)
