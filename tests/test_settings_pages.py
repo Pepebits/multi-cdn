@@ -186,7 +186,7 @@ def test_notifications_page_details(client, monkeypatch):
 def test_feed_reason(client):
     from datetime import timedelta
 
-    from app.routes.settings import feed_reason_text
+    from app.routes.settings.switching import feed_reason_text
     from app.signals.calendar import Calendar, Match
     from app.signals.hayahora import parse_feed
     state = client.app.state.mc
