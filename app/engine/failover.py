@@ -11,7 +11,7 @@ Cada ciclo (tras leer el feed de bloqueos o comprobar el DNS) decide por dominio
     por prioridad en Ajustes → Cambio automático; ver DEFAULT_RETURN_AFTER).
 
   - Pasar de un respaldo a otro si el que sirve el dominio falla (dos comprobaciones seguidas de
-    tasks.watch_backups) o su borde figura como bloqueado, y otro preparado sí puede servirlo.
+    tasks.backup_checks.watch_backups) o su borde figura como bloqueado, y otro preparado sí puede servirlo.
 
 Salvaguardas:
   - Política «manual»: nunca cambia nada, solo avisa.
@@ -344,12 +344,12 @@ async def _read_before_switch(state, name: str) -> None:
     back, are read again right before leaving Cloudflare. If it cannot be read, the last known data
     is used: the switch itself says whether Cloudflare accepts it."""
     import os
-    from .. import tasks
+    from .. import cloudflare_sync
     if state.dry_run or os.environ.get("MULTICDN_OFFLINE") == "1":
         return
     last = state.cf_tried_at.get(name)
     if last is None or datetime.now(UTC) - last > JUST_READ:
-        await tasks.refresh_cloudflare(state, alert=False, only={name})
+        await cloudflare_sync.refresh_cloudflare(state, alert=False, only={name})
 
 
 async def switch_to_backup(state, name: str, provider: str) -> tuple[list, bool]:
@@ -603,7 +603,7 @@ def backup_trouble(state, cfg, name: str, *, feed_ok: bool) -> tuple[str, str] |
                 if any((s := state.feed.state(ip, isp)) and s.blocked for ip in ips)]
         if isps:
             return provider, tn("the {cdn} edge is blocked too ({blocked})", cdn=cdn, blocked=", ".join(isps))
-    # Confirmed by tasks.watch_backups: two failed checks in a row, already alerted.
+    # Confirmed by tasks.backup_checks.watch_backups: two failed checks in a row, already alerted.
     key = f"{provider}_serving:{name}"
     if (alerts.active(state, key).get(key) or {}).get("alerted"):
         return provider, tn("{cdn} stopped serving it", cdn=cdn)

@@ -6,7 +6,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app import alerts, tasks
+from app import alerts
+from app import cloudflare_sync
 from app.engine import failover
 from app.signals.calendar import Calendar, Match
 from app.signals.dnscheck import Resolution
@@ -38,9 +39,9 @@ def api(make_client, monkeypatch):
             raise RuntimeError("HTTP 403")
         return state.zone
     Clock.current = T0
-    monkeypatch.setattr(tasks, "datetime", Clock)
+    monkeypatch.setattr(cloudflare_sync, "datetime", Clock)
     monkeypatch.setattr(alerts, "datetime", Clock)
-    monkeypatch.setattr(tasks.cf, "list_records", list_records)
+    monkeypatch.setattr(cloudflare_sync.cf, "list_records", list_records)
     return state
 
 
@@ -50,7 +51,7 @@ def minutes(state, n):
 
     async def loop():
         for _ in range(n):
-            await tasks.sync_cloudflare(state)
+            await cloudflare_sync.sync_cloudflare(state)
             Clock.current += timedelta(minutes=1)
     asyncio.run(loop())
     return len(state.reads) - before
@@ -58,7 +59,7 @@ def minutes(state, n):
 
 def dns(state, provider):
     state.resolutions = {"example.com": Resolution("example.com", ("198.51.100.1",), None, provider)}
-    tasks.note_dns_moves(state)
+    cloudflare_sync.note_dns_moves(state)
 
 
 def test_one_read_a_day_and_the_loop_still_counts_as_alive(api):
@@ -153,5 +154,5 @@ def test_a_match_close_reads_once_more_so_a_failing_token_shows_in_time(api, mon
     minutes(api, 13 * 60)
     (read,) = api.reads[before:]  # three matches in a row: one read
     lead = failover.match_lead(api, api.inventory.domains["example.com"].priority)
-    assert timedelta(0) <= read - (start + timedelta(hours=10) - lead - tasks.CF_BEFORE_MATCH) <= timedelta(hours=2)
+    assert timedelta(0) <= read - (start + timedelta(hours=10) - lead - cloudflare_sync.CF_BEFORE_MATCH) <= timedelta(hours=2)
     assert read <= start + timedelta(hours=10) - lead - timedelta(hours=1)

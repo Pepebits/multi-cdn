@@ -23,11 +23,9 @@ from ..i18n import N_, tn, tr
 from ..providers import backups as backup_cdns
 from ..signals import hayahora
 from ..state import State
-from ..tasks import (
-    spawn,
-    sync_cloudflare,
-    refresh_dns,
-)
+from ..cloudflare_sync import sync_cloudflare
+from ..tasks.dns import refresh_dns
+from ..tasks.loops import spawn
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 

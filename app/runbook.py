@@ -51,7 +51,8 @@ def _state():
 
 async def _observe(state) -> None:
     """DNS público y registros reales en Cloudflare, sin lanzar el motor automático."""
-    from .tasks import apply_cf_live, ensure_cf_ranges, refresh_cloudflare
+    from .cloudflare_sync import apply_cf_live, refresh_cloudflare
+    from .tasks.cf_ranges import ensure_cf_ranges
     from .signals import dnscheck
 
     await refresh_cloudflare(state, alert=False)  # alerts come only from the panel

@@ -13,14 +13,9 @@ from ...i18n import N_, tn, tnn, tr, trn
 from ...providers import backups
 from ...signals import globalping
 from ...state import State
-from ...tasks import (
-    CLOUDFLARE_INTERVAL_OPTIONS,
-    FEED_INTERVAL_OPTIONS,
-    feed_interval,
-    feed_mode,
-    forget_calendar_read,
-    refresh_calendar,
-)
+from ...cloudflare_sync import CLOUDFLARE_INTERVAL_OPTIONS
+from ...tasks.calendar import forget_calendar_read, refresh_calendar
+from ...tasks.feed import FEED_INTERVAL_OPTIONS, feed_interval, feed_mode
 from ..common import (
     _actor,
     _card,
@@ -161,7 +156,7 @@ async def feed_guardar(request: Request, seconds: str = Form("")):
 
 @router.post("/ajustes/cambio/cloudflare")
 async def cloudflare_guardar(request: Request, seconds: str = Form("")):
-    """How often the DNS zones are read on Cloudflare (tasks.cloudflare_due)."""
+    """How often the DNS zones are read on Cloudflare (cloudflare_sync.cloudflare_due)."""
     s = _state(request)
     url = request.url_for("ajustes_cambio")
     if seconds not in {str(v) for v in CLOUDFLARE_INTERVAL_OPTIONS}:

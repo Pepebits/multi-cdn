@@ -422,8 +422,8 @@ def moved(both, monkeypatch):
 
 
 def watch(state, now):
-    from app import tasks
-    asyncio.run(tasks.watch_backups(state, now=now))
+    from app.tasks import backup_checks
+    asyncio.run(backup_checks.watch_backups(state, now=now))
 
 
 def test_moves_to_the_next_backup_once_the_failure_is_confirmed(both, moved):
@@ -539,17 +539,17 @@ def test_credentials_and_targets_are_saved_per_backup(both, client):
 
 
 def test_readiness_and_watch_check_each_backup(both):
-    from app import tasks
-    asyncio.run(tasks.check_backup_readiness(both, now=T0))
+    from app.tasks import backup_checks
+    asyncio.run(backup_checks.check_backup_readiness(both, now=T0))
     assert both.calls == ["gcore", "fastly"] and set(both.backup_ready) == {("example.com", "gcore"),
                                                                             ("example.com", "fastly")}
     both.calls.clear()
     both.resolutions = {h: Resolution(h, ("151.101.1.1",), "t.sni.global.fastly.net.", "fastly")
                         for h in ("example.com", "www.example.com")}
-    asyncio.run(tasks.check_backup_readiness(both, now=T0))
+    asyncio.run(backup_checks.check_backup_readiness(both, now=T0))
     assert both.calls == ["gcore"]  # Fastly serves it: watch_backups covers that one
     both.calls.clear()
-    asyncio.run(tasks.watch_backups(both, now=T0))
+    asyncio.run(backup_checks.watch_backups(both, now=T0))
     assert both.calls == ["fastly"]
 
 

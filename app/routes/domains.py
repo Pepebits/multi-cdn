@@ -21,14 +21,10 @@ from ..providers import backups
 from ..providers.cloudflare import OriginExposureError, plan_to_backup
 from ..signals import calendar as match_calendar
 from ..state import State
-from ..tasks import (
-    spawn,
-    check_backup_ready,
-    expect_dns,
-    recheck_dns_soon,
-    refresh_cloudflare,
-    run_engine,
-)
+from ..cloudflare_sync import refresh_cloudflare
+from ..tasks.backup_checks import check_backup_ready
+from ..tasks.dns import expect_dns, recheck_dns_soon, run_engine
+from ..tasks.loops import spawn
 from ..views import build_domain
 from .common import (
     _actor,

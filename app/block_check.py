@@ -21,7 +21,7 @@ from .i18n import tn
 from .providers import backups, edge
 from .signals import globalping as gp
 from .signals.hayahora import ISPS
-from .tasks import FEED_FAST_MASS
+from .tasks.feed import FEED_FAST_MASS
 
 log = logging.getLogger("multicdn")
 

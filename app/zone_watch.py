@@ -34,7 +34,7 @@ class Leak(NamedTuple):
 
 def find_leaks(records: list[dict[str, Any]], origin_ips: set[str], hostnames: set[str]) -> list[Leak]:
     """Records whose public content has an origin IP. `hostnames`: the imported ones, whose
-    addresses tasks.check_exposure already watches in public DNS."""
+    addresses tasks.dns.check_exposure already watches in public DNS."""
     origins = {ipaddress.ip_address(ip) for ip in origin_ips}
     leaks = set()
     for r in records:
@@ -87,7 +87,7 @@ def evaluate(state, domain: str) -> None:
 
 
 def review(state, name: str, records: list[dict[str, Any]]) -> None:
-    """After each read of the domain's zone (tasks.refresh_cloudflare), with all its records."""
+    """After each read of the domain's zone (cloudflare_sync.refresh_cloudflare), with all its records."""
     domains = state.inventory.domains
     if name not in domains or not state.inventory.origin_ips:
         return

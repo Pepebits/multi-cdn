@@ -82,7 +82,7 @@ class State:
     # domain -> (CDN it should resolve to, hostnames switched, when): until public DNS shows it
     pending_dns: dict[str, tuple[str, list[str], datetime]] = field(default_factory=dict)
     # (domain, backup CDN) -> (when, problem or None): last check that it could serve the domain
-    # (tasks.check_backup_readiness)
+    # (tasks.backup_checks.check_backup_readiness)
     backup_ready: dict[tuple[str, str], tuple[datetime, str | None]] = field(default_factory=dict)
     zone_leaks: dict[str, list[Leak]] = field(default_factory=dict)  # domain -> records that publish the origin IP
     block_check: globalping.Watch = field(default_factory=globalping.Watch)  # second opinion on blocks (app/block_check.py)

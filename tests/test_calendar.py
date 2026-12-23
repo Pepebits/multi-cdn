@@ -140,13 +140,13 @@ def test_no_source_raises():
 
 
 def test_panel_saves_the_key_encrypted_and_shows_sources(client, monkeypatch):
-    from app import tasks
+    from app.tasks import calendar as calendar_task
     state = client.app.state.mc
 
     async def fake_fetch(http, now=None, football_data_token=None, espn=None, football_data=None, before=None):
         assert football_data_token == "fd-token-123"
         return calendar.Calendar([], sources={"ESPN": "ok", "football-data.org": "ok"})
-    monkeypatch.setattr(tasks.match_calendar, "fetch_calendar", fake_fetch)
+    monkeypatch.setattr(calendar_task.match_calendar, "fetch_calendar", fake_fetch)
     r = client.post("/ajustes/operacion/football-data", data={"token": "fd-token-123"}, follow_redirects=True)
     assert "Clave guardada y verificada" in r.text and "Responde" in r.text
     row = state.secrets.conn.execute("SELECT ciphertext FROM secrets WHERE name='football_data_token'").fetchone()
@@ -158,7 +158,7 @@ def test_panel_saves_the_key_encrypted_and_shows_sources(client, monkeypatch):
 def test_espn_alert_comes_after_the_failed_retry_and_says_hypermotion_is_not_covered(client, monkeypatch):
     from datetime import timedelta
 
-    from app import tasks
+    from app.tasks import calendar as calendar_task
     from app.problems import open_problems
     state = client.app.state.mc
     monkeypatch.setattr("app.firewall_status.read", lambda: None)
@@ -169,28 +169,28 @@ def test_espn_alert_comes_after_the_failed_retry_and_says_hypermotion_is_not_cov
             raise httpx.HTTPStatusError("403 Forbidden", request=httpx.Request("GET", "https://x"),
                                         response=httpx.Response(403))
         return []
-    monkeypatch.setattr(tasks.match_calendar, "_espn", fake_espn)
-    real = tasks.match_calendar.fetch_calendar
-    monkeypatch.setattr(tasks.match_calendar, "fetch_calendar",
+    monkeypatch.setattr(calendar_task.match_calendar, "_espn", fake_espn)
+    real = calendar_task.match_calendar.fetch_calendar
+    monkeypatch.setattr(calendar_task.match_calendar, "fetch_calendar",
                         lambda http, football_data_token=None, espn=None, football_data=None, before=None: real(
                             http, clock["now"], football_data_token="fd-token", espn=espn, football_data=football_data, before=before))
-    monkeypatch.setattr(tasks.match_calendar, "_football_data", lambda c, t, now: asyncio.sleep(0, []))
+    monkeypatch.setattr(calendar_task.match_calendar, "_football_data", lambda c, t, now: asyncio.sleep(0, []))
 
     def alerts_():
         return [e.summary for e in state.events.list(limit=10) if e.kind == "alert"]
-    asyncio.run(tasks.refresh_calendar(state))
+    asyncio.run(calendar_task.refresh_calendar(state))
     assert not alerts_()  # first failure: the retry comes first
     clock["now"] = NOW + timedelta(hours=1)
-    asyncio.run(tasks.refresh_calendar(state))
+    asyncio.run(calendar_task.refresh_calendar(state))
     clock["now"] = NOW + timedelta(hours=4)
-    asyncio.run(tasks.refresh_calendar(state))
+    asyncio.run(calendar_task.refresh_calendar(state))
     assert len(alerts_()) == 1 and "Hypermotion no están cubiertos" in alerts_()[0]
     assert any(p.key == "calendar_source:ESPN" and p.href == "/ajustes/cambio#calendario"
                for p in open_problems(state))
     state.calendar_reads.clear()  # restart: the read state comes back from the database
-    assert tasks.calendar_read(state, "ESPN").failures == 2
+    assert calendar_task.calendar_read(state, "ESPN").failures == 2
     clock["now"], clock["ok"] = NOW + timedelta(hours=26), True
-    asyncio.run(tasks.refresh_calendar(state))
+    asyncio.run(calendar_task.refresh_calendar(state))
     assert alerts_()[0].startswith("Calendario: ESPN vuelve a responder")
     assert not any(p.key.startswith("calendar_source:") for p in open_problems(state))
 
@@ -244,16 +244,16 @@ def test_an_empty_recent_read_is_still_a_calendar():
 
 @pytest.mark.parametrize("raw", ["null", "[1, 2]", '{"failures": 1}', '{"read_at": "2026-11-08T12:00:00"}', "{"])
 def test_a_damaged_saved_read_starts_again_instead_of_stopping_the_calendar(client, raw):
-    from app import tasks
+    from app.tasks import calendar as calendar_task
     state = client.app.state.mc
     state.calendar_reads.clear()
     state.events.set_value("calendar_read:espn", raw)
-    cache = tasks.calendar_read(state, "ESPN")
+    cache = calendar_task.calendar_read(state, "ESPN")
     assert cache.read_at is None and cache.failures == 0
 
 
 def test_concurrent_refreshes_ask_espn_once(client, monkeypatch):
-    from app import tasks
+    from app.tasks import calendar as calendar_task
     state = client.app.state.mc
     state.calendar_reads.clear()
     state.events.set_value("calendar_read:espn", "")
@@ -263,17 +263,17 @@ def test_concurrent_refreshes_ask_espn_once(client, monkeypatch):
         calls.append(1)
         await asyncio.sleep(0.05)
         return []
-    monkeypatch.setattr(tasks.match_calendar, "_espn", slow_espn)
+    monkeypatch.setattr(calendar_task.match_calendar, "_espn", slow_espn)
     monkeypatch.setattr(state.secrets, "get", lambda key: None)
 
     async def both():
-        await asyncio.gather(tasks.refresh_calendar(state), tasks.refresh_calendar(state))
+        await asyncio.gather(calendar_task.refresh_calendar(state), calendar_task.refresh_calendar(state))
     asyncio.run(both())
     assert len(calls) == 1
 
 
 def test_saving_or_removing_the_football_data_key_does_not_ask_espn(client, monkeypatch):
-    from app import tasks
+    from app.tasks import calendar as calendar_task
     state = client.app.state.mc
     espn_calls = []
 
@@ -283,9 +283,9 @@ def test_saving_or_removing_the_football_data_key_does_not_ask_espn(client, monk
 
     async def fd(http, token, now):
         return []
-    monkeypatch.setattr(tasks.match_calendar, "_espn", espn)
-    monkeypatch.setattr(tasks.match_calendar, "_football_data", fd)
-    asyncio.run(tasks.refresh_calendar(state))
+    monkeypatch.setattr(calendar_task.match_calendar, "_espn", espn)
+    monkeypatch.setattr(calendar_task.match_calendar, "_football_data", fd)
+    asyncio.run(calendar_task.refresh_calendar(state))
     assert len(espn_calls) == 1
     r = client.post("/ajustes/cambio/football-data", data={"token": "fd-token-123"}, follow_redirects=True)
     assert "Clave guardada y verificada" in r.text

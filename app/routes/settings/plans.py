@@ -10,9 +10,7 @@ from fastapi.responses import HTMLResponse
 from ... import usage as usage_mod
 from ...i18n import tn, tr
 from ...providers import backups
-from ...tasks import (
-    spawn,
-)
+from ...tasks.loops import spawn
 from ...usage import refresh_usage
 from ..common import (
     _actor,

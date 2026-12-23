@@ -8,7 +8,9 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from app import alerts, problems, tasks
+from app import alerts, problems
+from app.tasks import cf_ranges
+from app.tasks import dns as dns_task
 from app.signals import dnscheck
 from app.signals.dnscheck import Resolution
 
@@ -45,7 +47,7 @@ def down(url):
 
 
 def ensure(state, now):
-    asyncio.run(tasks.ensure_cf_ranges(state, now))
+    asyncio.run(cf_ranges.ensure_cf_ranges(state, now))
 
 
 def test_failed_first_download_uses_the_embedded_list(st):
@@ -97,7 +99,7 @@ def test_a_bad_answer_never_replaces_the_list(st, answer):
 def test_alerts_only_after_days_of_failures_and_clears(st):
     serve(st, down)
     t = T0
-    while t < T0 + tasks.CF_RANGES_ALERT:
+    while t < T0 + cf_ranges.CF_RANGES_ALERT:
         ensure(st, t)
         t += timedelta(hours=1)
     assert not [e for e in st.events.list(limit=20) if e.kind == "alert"]
@@ -110,7 +112,7 @@ def test_alerts_only_after_days_of_failures_and_clears(st):
 
 
 def test_damaged_saved_list_falls_back_to_the_embedded_one(st):
-    st.events.set_value(tasks.CF_RANGES_KEY, json.dumps({"at": T0.isoformat(), "ranges": ["nonsense"]}))
+    st.events.set_value(cf_ranges.CF_RANGES_KEY, json.dumps({"at": T0.isoformat(), "ranges": ["nonsense"]}))
     serve(st, down)
     ensure(st, T0)
     assert st.cf_ranges == dnscheck.fallback_ranges()
@@ -123,6 +125,6 @@ def test_refresh_dns_classifies_with_the_ranges(st, monkeypatch):
         return {h: Resolution(h, ("188.114.96.5",), None,
                               dnscheck.classify(("188.114.96.5",), None, cf_ranges, origin_ips)) for h in hostnames}
     monkeypatch.setattr(dnscheck, "resolve_all", resolve_all)
-    asyncio.run(tasks.refresh_dns(st))
+    asyncio.run(dns_task.refresh_dns(st))
     assert st.resolutions and all(r.provider == "cloudflare" for r in st.resolutions.values())
     assert st.dns_checked_at is not None

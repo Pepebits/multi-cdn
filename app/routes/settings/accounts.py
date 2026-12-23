@@ -15,10 +15,8 @@ from ...i18n import tn, tr
 from ...providers import backups
 from ...providers import cloudflare as cf
 from ...state import State
-from ...tasks import (
-    refresh_cloudflare,
-    spawn,
-)
+from ...cloudflare_sync import refresh_cloudflare
+from ...tasks.loops import spawn
 from ...usage import refresh_usage
 from ..common import (
     _actor,

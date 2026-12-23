@@ -9,7 +9,8 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from app import alerts, block_check, tasks
+from app import alerts, block_check
+from app.tasks import dns as dns_task
 from app.problems import open_problems
 from app.signals import globalping as gp
 from app.signals.calendar import Calendar, Match
@@ -200,7 +201,7 @@ def test_alerts_once_and_says_when_it_is_over_without_switching(panel):
     (start,) = [m for m in messages(panel) if "Globalping" in m]
     assert "Movistar" in start and "no muestra ningún bloqueo" in start and ORIGIN not in start
     assert any(p.key == "globalping_block:example.com" for p in open_problems(panel))
-    asyncio.run(tasks.run_engine(panel))
+    asyncio.run(dns_task.run_engine(panel))
     assert not [e for e in panel.events.list(limit=50) if e.transition]
 
     panel.calendar = Calendar([], fetched_at=T0)  # the match is over: it goes on until the block ends

@@ -4,7 +4,8 @@ import asyncio
 
 import pytest
 
-from app import alerts, tasks, zone_watch
+from app import alerts, zone_watch
+from app import cloudflare_sync
 from app.problems import open_problems
 
 IP4, IP6 = "192.0.2.10", "2001:db8::10"
@@ -43,7 +44,7 @@ def zone(make_client, monkeypatch):
         if isinstance(state.records, Exception):
             raise state.records
         return state.records
-    monkeypatch.setattr(tasks.cf, "list_records", list_records)
+    monkeypatch.setattr(cloudflare_sync.cf, "list_records", list_records)
     monkeypatch.setattr("app.firewall_status.read", lambda: None)
     state.page = client
     return state
@@ -52,7 +53,7 @@ def zone(make_client, monkeypatch):
 def look(state, *records):
     state.records = records[0] if records and isinstance(records[0], Exception) else list(records)
     before = state.events.stats()["count"]
-    asyncio.run(tasks.refresh_cloudflare(state))
+    asyncio.run(cloudflare_sync.refresh_cloudflare(state))
     return [e.summary for e in state.events.list(limit=state.events.stats()["count"] - before)] \
         if state.events.stats()["count"] > before else []
 

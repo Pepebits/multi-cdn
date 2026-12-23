@@ -169,7 +169,7 @@ def test_manual_change_holds_automation(st, client):
 
 def test_remembered_ips_track_the_block_while_on_gcore(st):
     """Estando en Gcore el DNS no muestra las IPs de Cloudflare: se usan las recordadas."""
-    from app.tasks import check_block_transitions
+    from app.tasks.blocks import check_block_transitions
     st.engine.remember_ips("example.com", [CF_IP])
     st.resolutions = {h: Resolution(h, ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore")
                       for h in ("example.com", "www.example.com")}
@@ -316,7 +316,7 @@ def test_preventive_switches_before_a_match_and_waits_after_it(st):
 
 
 def test_block_end_during_a_match_window_says_it_stays_on_gcore(st):
-    from app.tasks import check_block_transitions
+    from app.tasks.blocks import check_block_transitions
     st.engine.remember_ips("example.com", [CF_IP])
     st.resolutions = {h: Resolution(h, ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore")
                       for h in ("example.com", "www.example.com")}
@@ -332,7 +332,7 @@ def test_block_end_during_a_match_window_says_it_stays_on_gcore(st):
 
 
 def test_block_end_ignores_a_stale_calendar_like_the_engine(st):
-    from app.tasks import check_block_transitions
+    from app.tasks.blocks import check_block_transitions
     st.engine.remember_ips("example.com", [CF_IP])
     st.resolutions = {h: Resolution(h, ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore")
                       for h in ("example.com", "www.example.com")}
@@ -621,7 +621,7 @@ def test_delete_refuses_removing_gcore_resource_while_served_by_gcore(st, client
 
 
 def test_stale_feed_alerts_once_and_on_recovery(st):
-    from app.tasks import check_stale_feed
+    from app.tasks.feed import check_stale_feed
     st.feed = feed(False, datetime.now(UTC) - timedelta(hours=1))
     check_stale_feed(st)
     check_stale_feed(st)
@@ -636,7 +636,7 @@ def test_stale_feed_alert_mark_is_kept_in_the_database(st):
     import os
     import sqlite3
 
-    from app.tasks import check_stale_feed
+    from app.tasks.feed import check_stale_feed
     st.feed = feed(False, datetime.now(UTC) - timedelta(hours=1))
     check_stale_feed(st)
     row = sqlite3.connect(os.environ["MULTICDN_DB"]).execute(
