@@ -151,51 +151,17 @@ directly, so you can also run without cloning: download `compose.yaml` and `.env
 (`mkdir -m 700 config`, see the deployment guide for the container's access to it), then
 `docker compose up -d`.
 
+## 📌 What to expect from each version
+
+From 1.0.0, the variables, commands, data and safety rules listed in
+[docs/STABILITY.md](docs/STABILITY.md) do not break within a major version, and any version updates the
+database of an earlier one. What changes in each is in the [changelog](CHANGELOG.md).
+
 ## 🛠️ Develop
 
-```bash
-cp .env.example .env
-uv sync
-uv run pytest
-uv run python -m app.cli create-user <user>
-uv run uvicorn app.main:app --host 127.0.0.1 --port 8765
-```
-
-Browser tests (Playwright, desktop and phone size) run apart from the rest:
-
-```bash
-uv run playwright install chromium   # once
-uv run pytest -m e2e
-```
-
-FastAPI with server-rendered templates, no frontend build. SQLite for inventory, encrypted
-credentials, history and engine state. Interface texts are English in the code, with the
-Spanish catalog in `app/locale/es/` (a test checks that nothing is missing). Examples and
-tests only use `example.com` and documentation IPs.
-
-Where things live:
-
-- `app/main.py`: creates the app, starts the background tasks and applies the security middleware.
-- `app/routes/`: the pages, one module per section (`domains`, `history`, `auth`…);
-  `routes/settings/` has one per settings tab.
-- `app/engine/`: automatic switching. `rules` decides, `switching` changes the DNS and checks the
-  backups, `store` keeps the state of each domain, `failover` runs each cycle with its safeguards
-  and `status_text` explains it in the panel.
-- `app/tasks/`: background tasks, one module per subject; `schedule` lists what runs and how often.
-- `app/cloudflare_sync.py`: when and how the Cloudflare zones are read.
-- `app/block_check.py`: the optional second source of block data (Globalping). It only alerts.
-- `app/state.py`: the state they share.
-- `app/migrations.py`: the database tables and the numbered migrations that update an older one.
-- `app/providers/` and `app/signals/`: the APIs of the CDNs, and the sources of block, DNS and
-  match data.
-
-Modules do not import each other in a circle, and only `main.py` imports the routes:
-`tests/test_architecture.py` checks both.
-
-New and changed code, comments and identifiers are in English. Older Spanish comments are
-translated when their code is touched. URLs and form field names stay as they are, because
-bookmarks and saved forms depend on them. History events that code reacts to carry a code from
-`app/event_codes.py`; never match their translated text.
+FastAPI with server-rendered templates and SQLite, no frontend build.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to run it, where each thing lives, the checks and the
+conventions.
 
 ## 🔐 Security
 

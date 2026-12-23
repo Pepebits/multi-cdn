@@ -12,6 +12,14 @@ All notable changes to this project are documented here. The format follows
   older than the database refuses to start on it, with a clear message, instead of risking damage.
 - `restore-check` rejects a copy that comes from a later version of the panel.
 
+- [What stays stable](docs/STABILITY.md) from 1.0 on: variables, commands, data and safety rules.
+  [CONTRIBUTING.md](CONTRIBUTING.md) explains how to work on the code.
+
+### Fixed
+- The deployment guide said that the installer builds the image (it downloads the published one), and
+  left `FASTLY_API_TOKEN` out of the panel's variables. The installer names it too when it lists the lines
+  to move by hand because `python3` is missing.
+
 ### Removed
 - **The database changes**: the domain columns that kept a copy of the Gcore data for 0.4.x are gone. Going
   back to any release from 0.5.0 to 0.10.0 needs no restore; to 0.4.x or earlier, restore the copy

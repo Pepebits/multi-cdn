@@ -53,7 +53,7 @@ The first run creates `.env` (permissions 600) with a new **master key**, prints
    | `MULTICDN_DRY_RUN` | Leave it `true` until [step 10](#10-go-live) |
    | `MULTICDN_LANG` | Optional: `es` to start the panel in Spanish (each user can switch in the footer) |
 
-3. Run the script again. It builds the image, starts the container and waits for it:
+3. Run the script again. It downloads the published image, starts the container and waits for it:
 
    ```bash
    deploy/install.sh
@@ -463,7 +463,7 @@ The server keeps its configuration in two files next to `compose.yaml`:
 | File | What | Who writes it |
 |---|---|---|
 | `.env` | `MULTICDN_SECRET_KEY`, `MULTICDN_DRY_RUN`, `ORIGIN_*`, `MULTICDN_ACME_EMAIL`, cookies, language, logs… | only you |
-| `config/secrets.env` | the values the panel manages: `CLOUDFLARE_API_TOKEN`, `GCORE_API_TOKEN`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `SMTP_URL`, `ALERT_EMAIL_TO`, `FOOTBALL_DATA_TOKEN`, `GLOBALPING_TOKEN`, `MULTICDN_HEARTBEAT_URL`, `MULTICDN_SENTRY_DSN` | the panel, and you if you want |
+| `config/secrets.env` | the values the panel manages: `CLOUDFLARE_API_TOKEN`, `GCORE_API_TOKEN`, `FASTLY_API_TOKEN`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `SMTP_URL`, `ALERT_EMAIL_TO`, `FOOTBALL_DATA_TOKEN`, `GLOBALPING_TOKEN`, `MULTICDN_HEARTBEAT_URL`, `MULTICDN_SENTRY_DSN` | the panel, and you if you want |
 
 The panel keeps those values in two places that stay equal: its encrypted database, which is
 what it uses, and `config/secrets.env`.
@@ -553,8 +553,9 @@ The firewall script is installed apart from the panel, so updating does not chan
 sudo install -m 755 deploy/firewall/multicdn-firewall.sh /usr/local/sbin/ && sudo multicdn-firewall.sh apply
 ```
 
-**Pin or roll back** a version: set `MULTICDN_VERSION=0.3.5` (any published release) in `.env`
-and run `docker compose up -d`. Without it the panel follows `latest`.
+**Pin or roll back** a version: set `MULTICDN_VERSION=0.10.0` (any published release; `0.10`, without
+the last number, takes its fixes too) in `.env` and run `docker compose up -d`. Without it the panel
+follows `latest`. [What can change in each version](../docs/STABILITY.md).
 
 **The database updates itself** when the new version starts, all at once or not at all: if
 something fails, it stays as it was. Its number says which changes it has had, and a version that
