@@ -13,6 +13,7 @@ Usage (the Spanish names of 0.1.0 still work as aliases):
   python -m app.cli restore-check <file>                (would this backup bring the panel back?)
   python -m app.cli status                              (where each domain is served)
   python -m app.cli switch <domain> gcore|fastly|cloudflare [--yes] [--force]
+  python -m app.cli emergency-sheet                     (how to switch by hand in Cloudflare)
   python -m app.cli migrate-secrets [<.env> [<config/secrets.env>]]   (deploy/install.sh runs it)
 """
 
