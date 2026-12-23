@@ -12,11 +12,11 @@ from datetime import UTC, datetime
 
 from .i18n import N_, translate, tr, trn
 from .providers import backups as backup_cdns
-from .secrets_store import SecretStore, _hint
+from .envfile import current
+from .managed_secrets import ENV_TOKENS
+from .secrets_store import SecretStore, _hint, env_state
 
 PROVIDERS = {"cloudflare": "Cloudflare", **{k: b.label for k, b in backup_cdns.BACKUPS.items()}}
-# Provider tokens that can also come from config/secrets.env (synced at startup, see envfile).
-ENV_TOKENS = {"cloudflare": "CLOUDFLARE_API_TOKEN", **{k: f"{k.upper()}_API_TOKEN" for k in backup_cdns.BACKUPS}}
 ENV_LABEL = N_("Imported from the environment")
 
 SCHEMA = """
@@ -181,7 +181,6 @@ class CredentialStore:
     def env_status(self, cred: Credential) -> dict:
         """Where the credential's value comes from (env | panel), when, the secrets-file variable
         it is synced with (only the credential that holds that token) and how they compare."""
-        from .secrets_store import env_state
         src = self.secrets.source(_key(cred.id))
         linked = self.env_credential(cred.provider)
         env = ENV_TOKENS[cred.provider] if linked and linked.id == cred.id else None
@@ -192,7 +191,6 @@ class CredentialStore:
     def env_removed(self) -> list[str]:
         """Secrets-file variables still set whose credential was deleted in the panel (the panel
         could not remove the line): the next start creates it again."""
-        from .envfile import current
         return [env for provider, env in ENV_TOKENS.items()
                 if current(env) and self.env_credential(provider) is None
                 and self.secrets.meta(f"env_cred:{provider}")]

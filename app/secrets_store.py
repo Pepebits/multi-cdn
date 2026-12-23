@@ -23,22 +23,9 @@ from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from .i18n import N_, tr
-
-# Secretos sueltos: nombre -> (etiqueta, variable de entorno, descripción).
-# Las credenciales de proveedores (Cloudflare, Gcore) van aparte: ver credentials.py.
-CREDENTIALS: dict[str, tuple[str, str, str]] = {
-    "telegram_token": (N_("Telegram bot token"), "TELEGRAM_BOT_TOKEN", N_("Bot created with @BotFather.")),
-    "telegram_chat_id": (N_("Telegram chat ID"), "TELEGRAM_CHAT_ID", N_("Chat or group that receives the alerts.")),
-    "smtp_url": (N_("SMTP server"), "SMTP_URL", N_("Format smtps://user:password@host:465")),
-    "alert_email_to": (N_("Alert email"), "ALERT_EMAIL_TO", N_("Recipient of the email alerts.")),
-    "football_data_token": (N_("football-data.org key"), "FOOTBALL_DATA_TOKEN", N_("Second source for the LaLiga calendar.")),
-    "globalping_token": (N_("Globalping token"), "GLOBALPING_TOKEN", N_("Raises the hourly limit of the block checks. Optional.")),
-    "heartbeat_url": (N_("External heartbeat URL"), "MULTICDN_HEARTBEAT_URL",
-                      N_("Ping URL from healthchecks.io (or compatible). Set its period to 5 min and grace to 10 min there.")),
-    "sentry_dsn": (N_("Error reporting DSN"), "MULTICDN_SENTRY_DSN",
-                   N_("DSN of a Sentry or GlitchTip project (https://key@host/project).")),
-}
+from .envfile import current as file_value
+from .i18n import tr
+from .managed_secrets import CREDENTIALS
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS secrets (
@@ -74,7 +61,6 @@ def env_state(env: str, current: str | None) -> str | None:
     "differs" the file has another value · "env_only" removed in the panel but still in the file
     · None neither has it. "differs" and "env_only" happen only when the panel could not write
     the file: on the next start the file wins."""
-    from .envfile import current as file_value
     value = (file_value(env) or "") if env else ""
     if current is None:
         return "env_only" if value else None

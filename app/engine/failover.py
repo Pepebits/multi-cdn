@@ -421,7 +421,7 @@ async def origin_rejects(state, cfg, provider: str) -> str | None:
     would then answer every visitor with 403, which its edge probes count as serving. Asked
     straight to the origin, like origin_health; None if it accepts it or cannot be asked."""
     import os
-    from ..backup_setup import origin_secret
+    from ..origin_auth import origin_secret
     from ..origin_health import probe
     if os.environ.get("MULTICDN_OFFLINE") == "1":
         return None
@@ -737,7 +737,7 @@ async def _act(state, view, cfg, st: DomainState, decision: Decision, now: datet
     def fail(code: str, msg: str, diff=None) -> None:
         """Avisa una vez por tipo de fallo mientras dure la necesidad de cambiar (el detalle puede
         variar de un ciclo a otro); el texto del panel se mantiene al día."""
-        from ..error_reporting import scrub_origin
+        from ..scrub import scrub_origin
         msg = scrub_origin(msg)  # provider errors may carry the origin IP (ADR-003)
         if code != st.error_code:
             log.error("engine: switch failed on %s (%s): %s", name, code, msg)

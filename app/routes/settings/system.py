@@ -9,7 +9,8 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
-from ... import envfile, error_reporting, heartbeat
+from ... import envfile, error_reporting, public_host
+from ...env_sync import env_mismatches
 from ...i18n import N_, tn, tr, trn
 from ..common import (
     _actor,
@@ -18,7 +19,6 @@ from ..common import (
     _settings_page,
     _state,
     _with_env_warning,
-    env_mismatches,
 )
 
 router = APIRouter()
@@ -52,7 +52,7 @@ async def errores_guardar(request: Request, dsn: str = Form("")):
     if problem := error_reporting.dsn_problem(value):
         return _card(url, "errores", error=tr(DSN_PROBLEMS[problem]))
     host = urlparse(value).hostname or ""
-    if os.environ.get("MULTICDN_OFFLINE") != "1" and not await heartbeat.host_is_public(host, s.inventory.origin_ips):
+    if os.environ.get("MULTICDN_OFFLINE") != "1" and not await public_host.host_is_public(host, s.inventory.origin_ips):
         return _card(url, "errores", error=tr("The DSN must point to a public server: {host} does not resolve to a public address",
                                               host=host))
     reason = _secret_save(s, "sentry_dsn", value)

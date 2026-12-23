@@ -60,7 +60,7 @@ def test_permission_error_explains_what_the_token_needs(monkeypatch):
 
 
 def test_domain_page_tracks_what_each_cdn_has_applied(client, monkeypatch):
-    from app import backup_setup
+    from app import origin_auth
     state = client.app.state.mc
     cid = state.creds.add("cloudflare", "CF", "cf-token-123456")
     state.store.set_credentials("example.com", cid)
@@ -73,5 +73,5 @@ def test_domain_page_tracks_what_each_cdn_has_applied(client, monkeypatch):
     monkeypatch.setattr(cf, "ensure_origin_header", ok)
     r = client.post("/dominios/example.com/origen/cloudflare", follow_redirects=True)
     assert "Regla de Cloudflare creada" in r.text and "Al día" in r.text
-    backup_setup.rotate_origin_secret(state.secrets, "cloudflare")
+    origin_auth.rotate_origin_secret(state.secrets, "cloudflare")
     assert "Secreto antiguo" in client.get("/dominios/example.com").text

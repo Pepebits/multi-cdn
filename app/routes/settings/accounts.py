@@ -9,7 +9,8 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import envfile
-from ...credentials import ENV_TOKENS, PROVIDERS
+from ...credentials import PROVIDERS
+from ...managed_secrets import ENV_TOKENS
 from ...i18n import tn, tr
 from ...providers import backups
 from ...providers import cloudflare as cf

@@ -9,9 +9,9 @@ import httpx
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import alerts, envparse, heartbeat, i18n, notify
+from ... import alerts, envparse, heartbeat, i18n, notify, public_host
 from ...i18n import tn, tr
-from ...secrets_store import CREDENTIALS
+from ...managed_secrets import CREDENTIALS
 from ..common import (
     _actor,
     _card,
@@ -82,10 +82,10 @@ async def latido_guardar(request: Request, heartbeat_url: str = Form("")):
     s = _state(request)
     url = request.url_for("ajustes_notificaciones")
     value = heartbeat_url.strip()
-    if not heartbeat.valid_url(value):
+    if not public_host.valid_url(value):
         return _card(url, "latido", error=tr("Paste the full ping URL (https://hc-ping.com/…)"))
     host = urlparse(value).hostname or ""
-    if os.environ.get("MULTICDN_OFFLINE") != "1" and not await heartbeat.host_is_public(host, s.inventory.origin_ips):
+    if os.environ.get("MULTICDN_OFFLINE") != "1" and not await public_host.host_is_public(host, s.inventory.origin_ips):
         return _card(url, "latido", error=tr("The ping URL must point to a public server: {host} does not resolve to a public address",
                                              host=host))
     reason = _secret_save(s, "heartbeat_url", value)

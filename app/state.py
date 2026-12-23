@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from . import error_reporting
+from . import scrub
 from .auth import AuthStore
 from .config import Domain, Inventory
 from .credentials import CredentialStore
@@ -92,7 +92,7 @@ class State:
         self.engine = EngineStore(self.store.conn)
         self.reload()
         # Los textos de error de los proveedores pierden la IP de origen antes de guardarse o avisarse.
-        error_reporting.set_origin_ips(lambda: self.inventory.origin_ips)
+        scrub.set_origin_ips(lambda: self.inventory.origin_ips)
 
     @property
     def http(self) -> httpx.AsyncClient:

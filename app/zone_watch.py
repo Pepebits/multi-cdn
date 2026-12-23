@@ -14,8 +14,8 @@ import re
 from typing import Any, NamedTuple
 
 from . import alerts
-from .error_reporting import find_ips
 from .i18n import tn, tnn
+from .scrub import find_ips
 
 ALERT = "zone_exposed:"        # alert key, by domain
 ACCEPTED = "zone_accepted:"    # settings key, by domain: JSON list of "<type> <name>"

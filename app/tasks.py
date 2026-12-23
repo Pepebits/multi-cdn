@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 
-from . import alerts, error_reporting, event_codes, i18n, zone_watch
+from . import alerts, event_codes, i18n, scrub, zone_watch
 from .engine import failover
 from .i18n import tn, tnn
 from .providers import backups
@@ -482,7 +482,7 @@ async def refresh_cloudflare(state: State, alert: bool = True, only: set[str] | 
             state.cf_multi_records[name] = multi
             state.cf_ok_at[name] = datetime.now(UTC)
         except (RuntimeError, ValueError, httpx.HTTPError) as exc:  # ValueError: a 5xx HTML page, not JSON
-            state.cf_sync_errors[name] = error_reporting.scrub_origin(str(exc) or type(exc).__name__)[:200]
+            state.cf_sync_errors[name] = scrub.scrub_origin(str(exc) or type(exc).__name__)[:200]
             state.cf_failing_since.setdefault(name, datetime.now(UTC))
             if isinstance(exc, (cf.CloudflareUnavailable, httpx.TransportError)):
                 state.cf_outage.add(name)

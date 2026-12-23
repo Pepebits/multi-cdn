@@ -9,7 +9,7 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
-from app import backup_setup, certs
+from app import backup_setup, certs, origin_auth
 from app.engine import failover
 from app.providers import backups, cloudflare, edge, fastly
 from app.signals.dnscheck import Resolution
@@ -571,9 +571,9 @@ def test_preparation_on_fastly_uses_the_shared_flow(both, monkeypatch, api):
     assert job.ok, job.lines
     b = both.inventory.domains["example.com"].backup("fastly")
     assert b.resource_id == "SVC1" and b.ssl_id == "CERT1"
-    assert both.events.get_value("origin_header_fastly:example.com") == backup_setup.fingerprint(
-        backup_setup.origin_secret(both.secrets, "fastly"))
-    assert backup_setup.origin_secret(both.secrets, "fastly") != backup_setup.origin_secret(both.secrets, "gcore")
+    assert both.events.get_value("origin_header_fastly:example.com") == origin_auth.fingerprint(
+        origin_auth.origin_secret(both.secrets, "fastly"))
+    assert origin_auth.origin_secret(both.secrets, "fastly") != origin_auth.origin_secret(both.secrets, "gcore")
     assert any("HTTP 200 via Fastly" in text for _level, text in job.lines)
     assert not any("dominios TLS" in text for _level, text in job.lines)  # 2 of the 5 included
     assert asyncio.run(fastly.tls_hostnames("tok")) == {"example.com", "www.example.com"}
@@ -594,7 +594,7 @@ def test_a_403_from_the_origin_vetoes_the_backup(both, monkeypatch):
     cfg = both.inventory.domains["example.com"]
     problem = asyncio.run(failover.origin_rejects(both, cfg, "fastly"))
     assert "HTTP 403" in problem and "origin-secrets --caddy" in problem
-    assert seen == [("192.0.2.10", "example.com", backup_setup.origin_secret(both.secrets, "fastly"))]
+    assert seen == [("192.0.2.10", "example.com", origin_auth.origin_secret(both.secrets, "fastly"))]
 
     async def accepted(ip, host, headers, timeout=10):
         return True, "HTTP 200"

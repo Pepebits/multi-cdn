@@ -46,7 +46,7 @@ def _speak_notify_lang(events: EventStore | None = None) -> None:
     """The terminal speaks the notification language (Settings → Notifications)."""
     from . import i18n
     if events is not None:
-        from .main import load_notify_lang
+        from .env_sync import load_notify_lang
         load_notify_lang(events)
     i18n.set_ui(i18n.notify_lang())
 
@@ -188,8 +188,8 @@ def main(argv: list[str] | None = None) -> int:
     auth, events = _store()
 
     if args.cmd in ("origin-secrets", "rotate-origin-secret", "retire-previous-secret"):
-        from .backup_setup import (caddy_origin_snippet, fingerprint, origin_cdns, origin_secret,
-                                   retire_previous_secret, rotate_origin_secret)
+        from .origin_auth import (caddy_origin_snippet, fingerprint, origin_cdns, origin_secret,
+                                  retire_previous_secret, rotate_origin_secret)
         secrets = SecretStore(os.environ.get("MULTICDN_DB", "data/multicdn.db"))
         if args.cmd == "rotate-origin-secret":
             rotate_origin_secret(secrets, args.cdn)

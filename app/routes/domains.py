@@ -13,8 +13,9 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from .. import alerts, block_check, zone_watch
 from ..engine import failover
 from ..engine.failover import SwitchFailed
-from ..backup_setup import RENEW_BEFORE, Job, fingerprint, origin_cdns, origin_secret, prepare_domain
+from ..backup_setup import RENEW_BEFORE, Job, prepare_domain
 from ..i18n import N_, tn, tr
+from ..origin_auth import fingerprint, origin_cdns, origin_secret
 from ..providers import cloudflare as cf
 from ..providers import backups
 from ..providers.cloudflare import OriginExposureError, plan_to_backup

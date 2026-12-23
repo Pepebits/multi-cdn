@@ -10,7 +10,7 @@ import pytest
 from starlette.requests import Request
 
 from app import auth as auth_mod
-from app import certs, backup_setup, heartbeat, proxy
+from app import certs, backup_setup, heartbeat, proxy, public_host
 from app.auth import totp_at
 from app.providers import gcore
 from tests.conftest import PASSWORD, USER
@@ -148,7 +148,7 @@ def test_next_with_control_characters_goes_home(anon):
 @pytest.mark.parametrize("url", [
     "https://hc.example.com/ping/abc", "https://hc.example.com:443/abc", "https://hc.example.com./abc"])
 def test_heartbeat_url_accepted(url):
-    assert heartbeat.valid_url(url)
+    assert public_host.valid_url(url)
 
 
 @pytest.mark.parametrize("url", [
@@ -159,7 +159,7 @@ def test_heartbeat_url_accepted(url):
     "https://hc.example.com\\@192.0.2.1/", "https://127.1/abc", "https://0x7f.1/abc", "https://hc.example.com:abc/",
     "https://hc.example.com/" + "a" * 300, ""])
 def test_heartbeat_url_rejected(url):
-    assert not heartbeat.valid_url(url)
+    assert not public_host.valid_url(url)
 
 
 def _resolver(*ips):
@@ -172,18 +172,18 @@ def test_host_is_public(monkeypatch):
     run = asyncio.run
     for ips in (["127.0.0.1"], ["10.0.0.5"], ["169.254.169.254"], ["100.64.0.1"], ["::1"], ["fe80::1"],
                 ["::ffff:127.0.0.1"], ["0.0.0.0"], ["240.0.0.1"], ["224.0.0.1"], ["192.0.2.1"], []):
-        assert not run(heartbeat.host_is_public("hc.example.com", resolver=_resolver(*ips))), ips
+        assert not run(public_host.host_is_public("hc.example.com", resolver=_resolver(*ips))), ips
 
     async def fails(host):
         raise OSError("no such host")
-    assert not run(heartbeat.host_is_public("hc.example.com", resolver=fails))
+    assert not run(public_host.host_is_public("hc.example.com", resolver=fails))
     # Documentation ranges stand in for public addresses here (tests never use real ones).
-    real = heartbeat.is_public_address
+    real = public_host.is_public_address
     doc = __import__("ipaddress").ip_network("203.0.113.0/24")
-    monkeypatch.setattr(heartbeat, "is_public_address", lambda ip: ip in doc or real(ip))
-    assert run(heartbeat.host_is_public("hc.example.com", resolver=_resolver("203.0.113.20")))
-    assert not run(heartbeat.host_is_public("hc.example.com", ["203.0.113.20"], resolver=_resolver("203.0.113.20")))
-    assert not run(heartbeat.host_is_public("hc.example.com", resolver=_resolver("203.0.113.20", "10.0.0.1")))
+    monkeypatch.setattr(public_host, "is_public_address", lambda ip: ip in doc or real(ip))
+    assert run(public_host.host_is_public("hc.example.com", resolver=_resolver("203.0.113.20")))
+    assert not run(public_host.host_is_public("hc.example.com", ["203.0.113.20"], resolver=_resolver("203.0.113.20")))
+    assert not run(public_host.host_is_public("hc.example.com", resolver=_resolver("203.0.113.20", "10.0.0.1")))
 
 
 def test_heartbeat_save_checks_the_host_when_online(client, monkeypatch):
@@ -192,7 +192,7 @@ def test_heartbeat_save_checks_the_host_when_online(client, monkeypatch):
     async def not_public(host, origin_ips=(), resolver=None):
         calls.append(host)
         return False
-    monkeypatch.setattr(heartbeat, "host_is_public", not_public)
+    monkeypatch.setattr(public_host, "host_is_public", not_public)
     monkeypatch.delenv("MULTICDN_OFFLINE")
     r = client.post("/ajustes/notificaciones/latido", data={"heartbeat_url": "https://hc.example.com/abc"},
                     headers={"Origin": "http://testserver"}, follow_redirects=True)

@@ -90,7 +90,7 @@ async def lifespan(app: FastAPI):
         with suppress(FileNotFoundError):
             store.import_inventory(load_inventory())
     events = EventStore(db_path)
-    load_notify_lang(events)
+    env_sync.load_notify_lang(events)
     env_sync.sync(secrets, events, creds)  # config/secrets.env has priority at startup
     events.listeners.append(Notifier(secrets, events=events))
     state = State(
@@ -155,9 +155,6 @@ def set_language(request: Request, lang: str, next: str = "/"):
         response.set_cookie(i18n.COOKIE, code, max_age=365 * 86400, httponly=True, samesite="lax",
                             secure=_cookie_secure(request))
     return response
-
-
-load_notify_lang = env_sync.load_notify_lang  # the CLI and the runbook import it from here
 
 
 @app.middleware("http")

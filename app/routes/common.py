@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from .. import envfile, error_reporting, event_codes, i18n, proxy
+from .. import envfile, event_codes, i18n, proxy, scrub
 from ..engine import failover
 from ..usage import human as human_bytes
 from ..usage import human_count, money
@@ -65,7 +65,7 @@ def _safe_next(value: str | None) -> str:
 def _back(url, anchor: str = "", **params) -> RedirectResponse:
     """Vuelve a `url` con el mensaje en la query; el ancla va después (si no, se pierde la query)."""
     # Provider errors end up here: the origin IP never goes into a URL (ADR-003).
-    query = urlencode({k: error_reporting.scrub_origin(str(v)) for k, v in params.items() if v})
+    query = urlencode({k: scrub.scrub_origin(str(v)) for k, v in params.items() if v})
     target = f"{url}?{query}" if query else str(url)
     return RedirectResponse(target + (f"#{anchor}" if anchor else ""), status_code=303)
 
@@ -212,23 +212,6 @@ def _env_view(source: str | None, at, env: str | None, state: str | None, error:
     return {"source": source, "updated_at": at, "env": env, "env_state": state, "env_error": error}
 
 
-def env_mismatches(s: State) -> list[dict]:
-    """Secrets whose value in config/secrets.env differs from the panel's (the panel could not
-    write the file): on the next start the file replaces them. For Settings → System and open problems."""
-    out = []
-    for st in s.secrets.all_status():
-        if st.env_state in ("differs", "env_only"):
-            out.append({"label": st.label, "env": st.env, "state": st.env_state, "error": st.env_error})
-    for c in s.creds.list():
-        info = s.creds.env_status(c)
-        if info["state"] == "differs":
-            out.append({"label": tr("{provider} token", provider=c.provider_label), "env": info["env"],
-                        "state": "differs", "error": info["error"]})
-    for env in s.creds.env_removed():
-        out.append({"label": env, "env": env, "state": "env_only", "error": s.secrets.env_error(env)})
-    return out
-
-
 # ---------------------------------------------------------------- Autenticación
 
 def _client_ip(request: Request) -> str:
@@ -283,9 +266,6 @@ def _totp_attempt(request: Request, session, passed, failure: str | None = None,
                      summary=tn("Access blocked after failed attempts ({user} from {ip})", user=user.username, ip=ip))
         return _locked_out(request, session)
     return False
-
-
-RECOVERY_LOW = 2  # recovery codes left that already deserve a warning (and an open problem)
 
 
 def ua_summary(user_agent: str | None) -> str:

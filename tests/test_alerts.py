@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 from app import alerts
 from app.db import EventStore
-from app.error_reporting import scrub_origin, set_origin_ips
+from app.scrub import scrub_origin, set_origin_ips
 
 T0 = datetime(2026, 11, 15, 12, 0, tzinfo=UTC)
 

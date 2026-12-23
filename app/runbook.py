@@ -37,10 +37,9 @@ def _state():
     secrets = SecretStore(db)
     events = EventStore(db)
     from . import i18n
-    from .main import load_notify_lang
+    from .env_sync import load_notify_lang, sync
     load_notify_lang(events)
     i18n.set_ui(i18n.notify_lang())  # the terminal speaks the notification language
-    from .env_sync import sync
     sync(secrets, events)  # config/secrets.env has priority at startup, as in the panel
     events.listeners.append(Notifier(secrets, events=events, track=False))  # after the import, as in the panel (lifespan)
     state = State(store=InventoryStore(secrets), secrets=secrets, creds=CredentialStore(secrets),
