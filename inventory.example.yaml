@@ -16,11 +16,10 @@ domains:
     hostnames:
       - name: example.com
         server: vps-1
-        backups: [gcore]
-        gcore_target: null  # p. ej. example-com.a.gcdn.co cuando exista el recurso
+        # Opcional: destino en cada CDN de respaldo, si ya existe el recurso (si no, lo pone el panel).
+        # targets: {gcore: example-com.a.gcdn.co}
       - name: www.example.com
         server: vps-1
-        backups: [gcore]
 
   example.net:
     policy: reactive
@@ -28,4 +27,3 @@ domains:
     hostnames:
       - name: example.net
         server: vps-1
-        backups: [gcore]

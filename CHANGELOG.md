@@ -8,10 +8,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 - **Numbered database migrations**: the database now carries its version. It is updated when the new
-  version starts, all at once or not at all, from any release since 0.1.0. A version older than the
-  database refuses to start on it, with a clear message, instead of risking damage. This first step
-  only adds the number: going back to 0.10.0 needs no restore.
+  version starts, all at once or not at all, from any release since 0.1.0. From now on, a version
+  older than the database refuses to start on it, with a clear message, instead of risking damage.
 - `restore-check` rejects a copy that comes from a later version of the panel.
+
+### Removed
+- **The database changes**: the domain columns that kept a copy of the Gcore data for 0.4.x are gone. Going
+  back to any release from 0.5.0 to 0.10.0 needs no restore; to 0.4.x or earlier, restore the copy
+  made before updating.
+- The addresses that the settings forms used before 0.3.1. `/ajustes/operacion` still redirects, and
+  inventory files from any version can still be imported.
 
 ## [0.10.0] - 2026-12-23
 

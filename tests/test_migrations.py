@@ -76,25 +76,36 @@ def test_an_old_database_keeps_everything(old):
     assert st.cf_ips == ["188.114.96.3"] and st.hold_reason == "manual" and st.hold_until.isoformat() == "2026-11-01T13:00:00+00:00"
 
 
-def test_the_release_before_still_runs_on_it():
-    """Going back from the first numbered release to 0.10.0 needs no restore: only the number was added."""
-    sql = (ROOT / "tests" / "databases" / "0.10.0.sql").read_text(encoding="utf-8")
-    before, after = sqlite3.connect(":memory:"), sqlite3.connect(":memory:")
-    before.executescript(sql)
-    after.executescript(sql)
-    migrations._baseline(after)
-    after.commit()
-    assert list(before.iterdump()) == list(after.iterdump())
+def test_going_back_to_0_10_and_updating_again(old):
+    """0.5.0 to 0.10.0 still run on the new database: they only miss the columns dropped by migration
+    2, and add them again, empty. Updating later finds the number and leaves them there, unused."""
+    conn = sqlite3.connect(old)
+    migrate(conn)
+    data = [conn.execute(f"SELECT * FROM {t}").fetchall() for t in ("domain_backups", "hostname_backups")]
+    migrations._baseline(conn)  # what those releases do when they start
+    conn.commit()
+    migrate(conn)
+    assert data == [conn.execute(f"SELECT * FROM {t}").fetchall() for t in ("domain_backups", "hostname_backups")]
+    assert {"backups", "gcore_target"} <= _schema(conn)["hostnames"].keys()  # they write these and do not add them
+    d = InventoryStore(SecretStore(old)).load().domains["example.com"]
+    assert d.backup("gcore").resource_id == "777" and d.hostnames[0].targets == {"gcore": "cl-1.gcorecdn.com"}
+
+
+def test_the_gcore_columns_are_gone(old):
+    conn = sqlite3.connect(old)
+    migrate(conn)
+    schema = _schema(conn)
+    assert not {c for c in schema["domains"] if c.startswith("gcore") or c == "cert_not_after"}
 
 
 def test_each_step_runs_once_and_in_order(tmp_path, monkeypatch):
     conn = sqlite3.connect(tmp_path / "m.db")
     migrate(conn)
     ran = []
-    monkeypatch.setattr(migrations, "MIGRATIONS", (*MIGRATIONS, lambda c: ran.append(2), lambda c: ran.append(3)))
+    monkeypatch.setattr(migrations, "MIGRATIONS", (*MIGRATIONS, lambda c: ran.append("a"), lambda c: ran.append("b")))
     migrate(conn)
     migrate(conn)
-    assert ran == [2, 3] and version(conn) == 3
+    assert ran == ["a", "b"] and version(conn) == len(MIGRATIONS) + 2
 
 
 def test_a_failed_step_leaves_the_database_as_it_was(tmp_path, monkeypatch):
@@ -110,7 +121,7 @@ def test_a_failed_step_leaves_the_database_as_it_was(tmp_path, monkeypatch):
     monkeypatch.setattr(migrations, "MIGRATIONS", (*MIGRATIONS, add, broken))
     with pytest.raises(RuntimeError):
         migrate(conn)
-    assert version(conn) == 1 and "half" not in _schema(conn) and not conn.in_transaction
+    assert version(conn) == len(MIGRATIONS) and "half" not in _schema(conn) and not conn.in_transaction
 
 
 def test_two_processes_at_once(tmp_path, monkeypatch):

@@ -5,13 +5,14 @@ from datetime import UTC, datetime
 from app import cli
 from app.emergency import sheet
 from app.i18n import tn
+from tests.conftest import set_gcore
 
 ORIGIN = "192.0.2.10"
 
 
 def prepared(state):
     """example.com prepared on Gcore, its www kept on Cloudflare; example.net not prepared."""
-    state.store.set_gcore("example.com", 33, 22, datetime(2027, 2, 1, tzinfo=UTC).isoformat(), "cl-test.gcorecdn.com",
+    set_gcore(state.store, "example.com", 33, 22, datetime(2027, 2, 1, tzinfo=UTC).isoformat(), "cl-test.gcorecdn.com",
                           ["example.com", "www.example.com"])
     state.store.set_failover("www.example.com", False)
     state.reload()

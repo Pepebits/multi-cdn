@@ -8,6 +8,7 @@ import pytest
 from app.engine import failover, rules, status_text, store, switching
 from app.signals.dnscheck import Resolution
 from app.signals.hayahora import parse_feed
+from tests.conftest import set_gcore
 
 CF_IP = "188.114.96.5"
 T0 = datetime(2026, 11, 8, 20, 0, tzinfo=UTC)
@@ -35,7 +36,7 @@ def st(client, monkeypatch):
     state = client.app.state.mc
     cf_id = state.creds.add("cloudflare", "CF", "cf-token-123456")
     state.store.set_credentials("example.com", cf_id)
-    state.store.set_gcore("example.com", 33, 22, (T0 + timedelta(days=80)).isoformat(), "cl-test.gcorecdn.com",
+    set_gcore(state.store, "example.com", 33, 22, (T0 + timedelta(days=80)).isoformat(), "cl-test.gcorecdn.com",
                           ["example.com", "www.example.com"])
     state.store.upsert_domain("example.net", policy="manual", priority="low")
     state.reload()
@@ -283,7 +284,7 @@ def test_panel_shows_engine_state_and_global_switch(st, client):
     page = client.get("/dominios/example.com").text
     assert "Cambio automático:" in page and "Activo: cambia a Gcore" in page and "bloqueo masivo" in page
     assert "Política manual" in client.get("/dominios/example.net").text
-    r = client.post("/ajustes/operacion/automatico", data={"enabled": "0"}, follow_redirects=True)
+    r = client.post("/ajustes/cambio/automatico", data={"enabled": "0"}, follow_redirects=True)
     assert "Desactivado" in r.text and not rules.auto_enabled(st)
     assert "desactivado en Ajustes" in client.get("/dominios/example.com").text
 
@@ -589,7 +590,7 @@ def test_one_domain_error_does_not_stop_the_others(st, monkeypatch, caplog):
 
 
 def test_switching_times_are_configurable(st, client):
-    r = client.post("/ajustes/operacion/tiempos", data={
+    r = client.post("/ajustes/cambio/tiempos", data={
         "match_lead_critical": "60", "return_after_critical": "10", "match_lead_medium": "90",
         "return_after_medium": "15", "match_lead_low": "90", "return_after_low": "15"}, follow_redirects=True)
     assert "Tiempos de cambio guardados" in r.text
@@ -602,9 +603,9 @@ def test_switching_times_are_configurable(st, client):
     st.feed = feed(False, T0 + timedelta(minutes=31))
     run(st, T0 + timedelta(minutes=31))  # 11 min sin bloqueos > 10 configurados
     assert switches(st)[0].transition == "GCORE → CF"
-    bad = client.post("/ajustes/operacion/tiempos", data={"match_lead_critical": "5"}, follow_redirects=True)
+    bad = client.post("/ajustes/cambio/tiempos", data={"match_lead_critical": "5"}, follow_redirects=True)
     assert "Introduce minutos enteros" in bad.text or "deben estar entre" in bad.text
-    client.post("/ajustes/operacion/tiempos", data={"reset": "1"})
+    client.post("/ajustes/cambio/tiempos", data={"reset": "1"})
     assert rules.return_after(st, "critical") == timedelta(minutes=rules.DEFAULT_RETURN_AFTER["critical"])
 
 
@@ -679,7 +680,7 @@ def test_auto_domain_that_cannot_switch_alerts_once_after_30_min(st):
     assert len(evs) == 2 and "sin credencial" not in evs[0].summary and "sin zona" in evs[0].summary
     # Fixed: a config entry
     st.store.upsert_domain("example.net", policy="reactive", priority="low", zone_id="0" * 32)
-    st.store.set_gcore("example.net", 34, 23, (T0 + timedelta(days=80)).isoformat(), "cl-test2.gcorecdn.com", ["example.net"])
+    set_gcore(st.store, "example.net", 34, 23, (T0 + timedelta(days=80)).isoformat(), "cl-test2.gcorecdn.com", ["example.net"])
     st.reload()
     assert rules.readiness(st, st.inventory.domains["example.net"]) == []
     run(st, T0 + timedelta(minutes=50))
@@ -805,7 +806,7 @@ def test_domains_are_checked_at_the_same_time(st, monkeypatch):
     cf_id = st.inventory.domains["example.com"].cloudflare_credential
     st.store.upsert_domain("example.net", policy="reactive", priority="low", zone_id="0" * 32)
     st.store.set_credentials("example.net", cf_id)
-    st.store.set_gcore("example.net", 34, 23, (T0 + timedelta(days=80)).isoformat(), "cl-test2.gcorecdn.com",
+    set_gcore(st.store, "example.net", 34, 23, (T0 + timedelta(days=80)).isoformat(), "cl-test2.gcorecdn.com",
                        ["example.net"])
     st.reload()
     st.resolutions["example.net"] = Resolution("example.net", (CF_IP,), None, "cloudflare")

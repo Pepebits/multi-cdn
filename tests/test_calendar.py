@@ -147,11 +147,11 @@ def test_panel_saves_the_key_encrypted_and_shows_sources(client, monkeypatch):
         assert football_data_token == "fd-token-123"
         return calendar.Calendar([], sources={"ESPN": "ok", "football-data.org": "ok"})
     monkeypatch.setattr(calendar_task.match_calendar, "fetch_calendar", fake_fetch)
-    r = client.post("/ajustes/operacion/football-data", data={"token": "fd-token-123"}, follow_redirects=True)
+    r = client.post("/ajustes/cambio/football-data", data={"token": "fd-token-123"}, follow_redirects=True)
     assert "Clave guardada y verificada" in r.text and "Responde" in r.text
     row = state.secrets.conn.execute("SELECT ciphertext FROM secrets WHERE name='football_data_token'").fetchone()
     assert b"fd-token-123" not in row[0]
-    r = client.post("/ajustes/operacion/football-data/eliminar", follow_redirects=True)
+    r = client.post("/ajustes/cambio/football-data/quitar", follow_redirects=True)
     assert state.secrets.get("football_data_token") is None
 
 

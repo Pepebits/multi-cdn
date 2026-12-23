@@ -42,13 +42,15 @@ if __name__ == "__main__":
     secrets.set("origin_ipv4:vps-1", IP)
     secrets.set("telegram_chat_id", "12345")
     cloudflare, gcore = creds.add("cloudflare", "Main", "cf-example"), creds.add("gcore", "Backup", "gcore-example")
-    # As its column stood in each release: the methods changed their arguments along the way.
-    store.conn.execute("UPDATE domains SET cloudflare_credential=?, gcore_credential=? WHERE name='example.com'",
-                       (cloudflare, gcore))
-    store.conn.commit()
-    if store.conn.execute("SELECT 1 FROM sqlite_master WHERE name='domain_backups'").fetchone():
+    until, target, hosts = "2027-02-01T00:00:00+00:00", "cl-1.gcorecdn.com", ["example.com", "www.example.com"]
+    if hasattr(store, "set_backup"):
         store.set_credentials("example.com", cloudflare, {"gcore": gcore})
-    store.set_gcore("example.com", 777, 55, "2027-02-01T00:00:00+00:00", "cl-1.gcorecdn.com", ["example.com", "www.example.com"])
+        store.set_backup("example.com", "gcore", resource_id=777, ssl_id=55, cert_not_after=until, target=target, hostnames=hosts)
+    else:  # before 0.5.0: Gcore on the domain row
+        store.conn.execute("UPDATE domains SET cloudflare_credential=?, gcore_credential=? WHERE name='example.com'",
+                           (cloudflare, gcore))
+        store.conn.commit()
+        store.set_gcore("example.com", 777, 55, until, target, hosts)
     store.set_failover("www.example.com", False)
     user = auth.create_user("admin", "example-password")
     auth.start_totp_enrollment(user)

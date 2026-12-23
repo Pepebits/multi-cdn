@@ -38,6 +38,12 @@ class AuthedClient:
         return self._c.post(url, data=data, **kwargs)
 
 
+def set_gcore(store, domain, resource_id, ssl_id, cert_not_after, target, hostnames) -> None:
+    """A domain prepared on Gcore."""
+    store.set_backup(domain, "gcore", resource_id=resource_id, ssl_id=ssl_id, cert_not_after=cert_not_after,
+                     target=target, hostnames=hostnames)
+
+
 def login(client: TestClient, username: str = USER, password: str = PASSWORD) -> None:
     auth = client.app.state.mc.auth
     user = auth.get_user(username)

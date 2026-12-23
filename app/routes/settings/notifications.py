@@ -118,7 +118,6 @@ async def _beat_now(request: Request, warning: str = "") -> RedirectResponse:
 
 # Fixed paths before /ajustes/notificaciones/{name}: the first matching route wins.
 @router.post("/ajustes/notificaciones/idioma")
-@router.post("/ajustes/operacion/idioma")  # before 0.3.1
 async def idioma_guardar(request: Request, lang: str = Form("")):
     """Language of history, alerts and terminal output (what is stored or sent)."""
     s = _state(request)

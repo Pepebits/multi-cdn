@@ -2,6 +2,7 @@ import json
 from datetime import UTC, datetime, timedelta
 
 from app import firewall_status
+from tests.conftest import set_gcore
 
 NOW = datetime(2026, 11, 9, 12, tzinfo=UTC)
 
@@ -50,7 +51,7 @@ def test_settings_show_status_and_switch_requests_refresh(client):
     state = client.app.state.mc
     cf = state.creds.add("cloudflare", "CF", "cf-token-123456")
     state.store.set_credentials("example.com", cf)
-    state.store.set_gcore("example.com", 33, 22, "2027-01-01T00:00:00+00:00", "cl-test.gcorecdn.com",
+    set_gcore(state.store, "example.com", 33, 22, "2027-01-01T00:00:00+00:00", "cl-test.gcorecdn.com",
                           ["example.com", "www.example.com"])
     state.reload()
     client.post("/dominios/example.com/cambiar", data={"target": "gcore", "confirm": "example.com"})

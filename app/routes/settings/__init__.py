@@ -25,7 +25,5 @@ async def ajustes_operacion(request: Request):
     return RedirectResponse(request.url_for("ajustes_cambio"), status_code=301)
 
 
-# Plans before notifications: its old URL /ajustes/notificaciones/cuota would otherwise match
-# /ajustes/notificaciones/{name} (the first matching route wins).
-for tab in (accounts, servers, plans, notifications, switching, system):
+for tab in (accounts, plans, servers, notifications, switching, system):
     router.include_router(tab.router)

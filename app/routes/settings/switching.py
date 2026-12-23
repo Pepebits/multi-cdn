@@ -105,7 +105,6 @@ async def ajustes_cambio(request: Request):
 
 
 @router.post("/ajustes/cambio/tiempos")
-@router.post("/ajustes/operacion/tiempos")  # before 0.3.1
 async def tiempos_guardar(request: Request):
     """Antelación antes de un partido y espera sin bloqueos para volver, por prioridad."""
     s = _state(request)
@@ -137,7 +136,6 @@ PRIORITY_NAME = {"critical": N_("Critical"), "medium": N_("Medium"), "low": N_("
 
 
 @router.post("/ajustes/cambio/feed")
-@router.post("/ajustes/operacion/feed")  # before 0.3.1
 async def feed_guardar(request: Request, seconds: str = Form("")):
     """Idle interval between block feed reads (ADR-001); the fast one (90 s) is fixed."""
     s = _state(request)
@@ -216,7 +214,6 @@ async def globalping_token_quitar(request: Request):
 
 
 @router.post("/ajustes/cambio/automatico")
-@router.post("/ajustes/operacion/automatico")  # before 0.3.1
 async def automatico_global(request: Request, enabled: str = Form("")):
     s = _state(request)
     on = enabled == "1"
@@ -228,7 +225,6 @@ async def automatico_global(request: Request, enabled: str = Form("")):
 
 
 @router.post("/ajustes/cambio/football-data")
-@router.post("/ajustes/operacion/football-data")  # before 0.3.1
 async def football_data_guardar(request: Request, token: str = Form("")):
     s = _state(request)
     url = request.url_for("ajustes_cambio")
@@ -248,7 +244,6 @@ async def football_data_guardar(request: Request, token: str = Form("")):
 
 
 @router.post("/ajustes/cambio/football-data/quitar")
-@router.post("/ajustes/operacion/football-data/eliminar")  # before 0.3.1
 async def football_data_eliminar(request: Request):
     s = _state(request)
     reason = _secret_save(s, "football_data_token", None)

@@ -14,6 +14,7 @@ from app.engine import rules, status_text, switching
 from app.providers import backups, cloudflare, edge, fastly
 from app.signals.dnscheck import Resolution
 from tests.test_failover import CF_IP, T0, feed, run, switches
+from tests.conftest import set_gcore
 
 SECRET = "s3cr3t-Value_123"
 
@@ -361,7 +362,7 @@ def both(client, monkeypatch):
     state.store.set_credentials("example.com", cf_id)
     hosts = ["example.com", "www.example.com"]
     until = (T0 + timedelta(days=80)).isoformat()
-    state.store.set_gcore("example.com", 33, 22, until, "cl-test.gcorecdn.com", hosts)
+    set_gcore(state.store, "example.com", 33, 22, until, "cl-test.gcorecdn.com", hosts)
     state.store.set_backup("example.com", "fastly", resource_id="SVC1", ssl_id="CERT1", cert_not_after=until,
                            target="t.sni.global.fastly.net", hostnames=hosts)
     state.store.upsert_domain("example.net", policy="manual", priority="low")
@@ -529,7 +530,7 @@ def test_credentials_and_targets_are_saved_per_backup(both, client):
         "priority": "critical", "policy": "reactive", "zone_id": "", "cloudflare_credential": "",
         "credential:fastly": str(fa)})
     d = both.store.load().domains["example.com"]
-    assert d.backup("fastly").credential == fa and d.gcore_credential is None
+    assert d.backup("fastly").credential == fa and d.backup("gcore").credential is None
     form = {"server:example.com": "vps-1", "target:fastly:example.com": "u.sni.global.fastly.net",
             "failover:example.com": "1", "server:www.example.com": "vps-1", "failover:www.example.com": "1"}
     client.post("/dominios/example.com/hostnames", data=form)

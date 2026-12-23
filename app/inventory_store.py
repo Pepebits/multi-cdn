@@ -139,8 +139,6 @@ class InventoryStore:
                 self._set_backup_credential(name, provider, credential)
 
     def _set_backup_credential(self, domain: str, provider: str, credential: int | None) -> None:
-        if provider == "gcore":
-            self.conn.execute("UPDATE domains SET gcore_credential=? WHERE name=?", (credential, domain))  # legacy
         if credential is None and not self.conn.execute(
                 "SELECT 1 FROM domain_backups WHERE domain=? AND provider=?", (domain, provider)).fetchone():
             return  # nothing to clear: no row is created for a backup the domain does not use
@@ -167,9 +165,6 @@ class InventoryStore:
                 " cert_not_after=excluded.cert_not_after",
                 (domain, provider, domain, None if resource_id is None else str(resource_id),
                  None if ssl_id is None else str(ssl_id), cert_not_after, domain))
-            if provider == "gcore":  # legacy columns, so a rollback to 0.4.x reads current values
-                self.conn.execute("UPDATE domains SET gcore_resource_id=?, gcore_ssl_id=?, cert_not_after=? WHERE name=?",
-                                  (resource_id, ssl_id, cert_not_after, domain))
             for h in hostnames:
                 self._set_target(h, provider, target)
 
@@ -182,8 +177,6 @@ class InventoryStore:
                                   [(i, domain, p) for i, p in enumerate(order)])
 
     def _set_target(self, hostname: str, provider: str, target: str | None) -> None:
-        if provider == "gcore":
-            self.conn.execute("UPDATE hostnames SET gcore_target=? WHERE name=?", (target, hostname))  # legacy
         if target:
             self.conn.execute("INSERT INTO hostname_backups (hostname, provider, target)"
                               " SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM hostnames WHERE name = ?)"
@@ -239,12 +232,6 @@ class InventoryStore:
             (record_id, origin_kind, tunnel_target, cname_target, hostname))
         self.conn.commit()
         return cur.rowcount > 0
-
-    def set_gcore(self, domain: str, resource_id: int, ssl_id: int, cert_not_after: str | None, target: str,
-                  hostnames: list[str]) -> None:
-        """Shortcut for set_backup("gcore", ...)."""
-        self.set_backup(domain, "gcore", resource_id=resource_id, ssl_id=ssl_id, cert_not_after=cert_not_after,
-                        target=target, hostnames=hostnames)
 
     def set_failover(self, hostname: str, enabled: bool) -> None:
         self.conn.execute("UPDATE hostnames SET failover=? WHERE name=?", (int(enabled), hostname))

@@ -41,19 +41,15 @@ async def ajustes_planes(request: Request):
 
 
 @router.post("/ajustes/planes/cuota")
-@router.post("/ajustes/notificaciones/cuota")  # before the plans tab
-@router.post("/ajustes/operacion/cuota")  # before 0.3.1
 async def cuota_guardar(request: Request, cdn: str = Form("gcore"), plan: int = Form(1),
                         quota_gb: int | None = Form(None), requests_m: int | None = Form(None),
-                        tls_domains: int | None = Form(None), gcore_quota_gb: int | None = Form(None)):
+                        tls_domains: int | None = Form(None)):
     s = _state(request)
     provider = cdn
     url = request.url_for("ajustes_planes")
     if provider not in usage_mod.PUBLISHED or plan not in (0, 1):
         return _card(url, "planes", error=tr("Invalid option"))
     card = f"plan-{provider}"
-    if gcore_quota_gb is not None:  # the form before plans: only Gcore's traffic
-        quota_gb = gcore_quota_gb
     values = {"plan": plan, "quota_gb": quota_gb, "requests_m": requests_m,
               "tls_domains": tls_domains if usage_mod.PUBLISHED[provider].tls_domains is not None else None}
     try:

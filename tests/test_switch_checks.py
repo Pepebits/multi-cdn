@@ -16,6 +16,7 @@ from app.providers import edge as edge_mod
 from app.providers import gcore
 from app.signals import dnscheck
 from app.signals.hayahora import parse_feed
+from tests.conftest import set_gcore
 
 CF = [ipaddress.ip_network("104.16.0.0/13")]
 
@@ -177,7 +178,7 @@ def ready(client, monkeypatch):
     state = client.app.state.mc
     gc = state.creds.add("gcore", "GC", "gc-token-123456")
     state.store.set_credentials("example.com", None, {"gcore": gc})
-    state.store.set_gcore("example.com", 33, 22, datetime(2027, 2, 1, tzinfo=UTC).isoformat(),
+    set_gcore(state.store, "example.com", 33, 22, datetime(2027, 2, 1, tzinfo=UTC).isoformat(),
                           "cl-test.gcorecdn.com", ["example.com", "www.example.com"])
     state.reload()
     result = {"status": "active", "ips": ["5.188.126.61"], "probe": (True, "ok")}

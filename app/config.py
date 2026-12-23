@@ -83,7 +83,7 @@ class Hostname(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _legacy_fields(cls, data: Any) -> Any:
-        """Inventories and callers from before several backups: `gcore_target` is targets["gcore"];
+        """Inventory files from before several backups: `gcore_target` is targets["gcore"];
         the old per-hostname `backups` list is not used any more."""
         if isinstance(data, dict) and ("gcore_target" in data or "backups" in data):
             data = dict(data)
@@ -99,10 +99,6 @@ class Hostname(BaseModel):
         if unknown:
             raise ValueError(tr("unknown backup CDN: {name}", name=", ".join(sorted(unknown))))
         return value
-
-    @property
-    def gcore_target(self) -> str | None:
-        return self.targets.get("gcore")
 
 
 class DomainBackup(BaseModel):
@@ -121,10 +117,6 @@ class DomainBackup(BaseModel):
         return value
 
 
-_LEGACY_BACKUP = {"gcore_credential": "credential", "gcore_resource_id": "resource_id", "gcore_ssl_id": "ssl_id",
-                  "cert_not_after": "cert_not_after"}
-
-
 class Domain(BaseModel):
     zone_id: str | None = None
     cloudflare_credential: int | None = None
@@ -134,41 +126,8 @@ class Domain(BaseModel):
     priority: Priority = "medium"
     hostnames: list[Hostname]
 
-    @model_validator(mode="before")
-    @classmethod
-    def _legacy_fields(cls, data: Any) -> Any:
-        """gcore_credential, gcore_resource_id, gcore_ssl_id and cert_not_after (one Gcore per domain,
-        before several backups) become its "gcore" backup."""
-        if not isinstance(data, dict) or not any(k in data for k in _LEGACY_BACKUP):
-            return data
-        data = dict(data)
-        legacy = {new: data.pop(old) for old, new in _LEGACY_BACKUP.items() if old in data}
-        legacy = {k: (str(v) if k in ("resource_id", "ssl_id") and v is not None else v)
-                  for k, v in legacy.items() if v is not None}
-        if legacy and not any((b.get("provider") if isinstance(b, dict) else b.provider) == "gcore"
-                              for b in data.get("backups") or []):
-            data["backups"] = [*(data.get("backups") or []), {"provider": "gcore", **legacy}]
-        return data
-
     def backup(self, provider: str) -> DomainBackup | None:
         return next((b for b in self.backups if b.provider == provider), None)
-
-    # ---- Gcore, as the code before several backups reads it
-    @property
-    def gcore_credential(self) -> int | None:
-        return b.credential if (b := self.backup("gcore")) else None
-
-    @property
-    def gcore_resource_id(self) -> int | None:
-        return int(b.resource_id) if (b := self.backup("gcore")) and b.resource_id else None
-
-    @property
-    def gcore_ssl_id(self) -> int | None:
-        return int(b.ssl_id) if (b := self.backup("gcore")) and b.ssl_id else None
-
-    @property
-    def cert_not_after(self) -> str | None:
-        return b.cert_not_after if (b := self.backup("gcore")) else None
 
 
 class Inventory(BaseModel):

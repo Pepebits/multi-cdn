@@ -11,6 +11,7 @@ from app.db import EventStore
 from app.engine import failover, switching
 from app.providers import gcore
 from tests.test_failover import T0, feed
+from tests.conftest import set_gcore
 
 ORIGIN, ORIGIN6 = "192.0.2.10", "2001:db8::10"
 
@@ -62,7 +63,7 @@ def test_engine_last_error_is_scrubbed(make_client, monkeypatch):
     state = client.app.state.mc
     cf_id = state.creds.add("cloudflare", "CF", "cf-token-123456")
     state.store.set_credentials("example.com", cf_id)
-    state.store.set_gcore("example.com", 33, 22, (T0 + timedelta(days=80)).isoformat(), "cl-test.gcorecdn.com",
+    set_gcore(state.store, "example.com", 33, 22, (T0 + timedelta(days=80)).isoformat(), "cl-test.gcorecdn.com",
                           ["example.com", "www.example.com"])
     state.reload()
     from app.signals.dnscheck import Resolution

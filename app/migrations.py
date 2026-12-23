@@ -69,8 +69,8 @@ CREATE TABLE IF NOT EXISTS domains (
     policy TEXT NOT NULL,
     priority TEXT NOT NULL,
     cloudflare_credential INTEGER,
-    gcore_credential INTEGER,             -- legacy, like the other gcore_ columns: they mirror
-    gcore_resource_id INTEGER,            -- domain_backups and hostname_backups, so 0.4.x can still run on it
+    gcore_credential INTEGER,             -- this and the next three: dropped by migration 2
+    gcore_resource_id INTEGER,
     gcore_ssl_id INTEGER,
     cert_not_after TEXT
 )""", """
@@ -78,8 +78,8 @@ CREATE TABLE IF NOT EXISTS hostnames (
     name TEXT PRIMARY KEY,
     domain TEXT NOT NULL REFERENCES domains(name) ON DELETE CASCADE,
     server TEXT NOT NULL,
-    backups TEXT NOT NULL,                -- unused since hostname_backups
-    gcore_target TEXT,                    -- legacy
+    backups TEXT NOT NULL,                -- unused; kept because releases up to 0.10.0 write it
+    gcore_target TEXT,                    -- unused, kept for the same reason
     cloudflare_record_id TEXT,
     origin_kind TEXT,
     tunnel_target TEXT,
@@ -194,7 +194,15 @@ def _baseline(conn: sqlite3.Connection) -> None:
         " FROM hostnames WHERE gcore_target IS NOT NULL AND gcore_target != ''")
 
 
-MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (_baseline,)  # number = position, from 1
+def _drop_gcore_columns(conn: sqlite3.Connection) -> None:
+    """2. The columns that mirrored domain_backups for 0.4.x. Releases 0.5.0 to 0.10.0 add them again
+    if one of them opens the database, so going back needs no restore. They do not add
+    hostnames.gcore_target, which they write: that one stays."""
+    for column in ("gcore_credential", "gcore_resource_id", "gcore_ssl_id", "cert_not_after"):
+        conn.execute(f"ALTER TABLE domains DROP COLUMN {column}")
+
+
+MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (_baseline, _drop_gcore_columns)  # number = position, from 1
 
 
 class DatabaseTooNew(RuntimeError):
