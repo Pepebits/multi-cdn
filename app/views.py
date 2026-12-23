@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from .config import Domain, Inventory
+from .engine.rules import switch_targets
 from .i18n import N_, tr, trn
 from .providers import backups
 from .signals.dnscheck import Resolution
@@ -73,7 +74,7 @@ class DomainView:
     cf_ips: list[str]
     monitored_ips: list[str]
     isp_rows: list[IspRow]
-    switch_targets: list[str]           # backup CDNs a manual switch can use (engine: failover.ready_backups)
+    switch_targets: list[str]           # backup CDNs a manual switch can use (engine: rules.ready_backups)
     prepared: dict[str, str] = field(default_factory=dict)  # backup CDN key -> its resource id
     alerts: list[str] = field(default_factory=list)
 
@@ -200,15 +201,10 @@ def build_domain(
         cf_ips=sorted(cf_ips),
         monitored_ips=monitored,
         isp_rows=rows,
-        switch_targets=_switch_targets(domain),
+        switch_targets=switch_targets(domain),
         prepared={b.provider: b.resource_id for b in domain.backups if b.resource_id},
         alerts=alerts,
     )
-
-
-def _switch_targets(domain: Domain) -> list[str]:
-    from .engine.failover import switch_targets  # the engine imports this module
-    return switch_targets(domain)
 
 
 def build_all(inv: Inventory, resolutions, feed, known_cf_ips: dict | None = None) -> list[DomainView]:

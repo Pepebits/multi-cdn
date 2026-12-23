@@ -9,8 +9,8 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
-from app import backup_setup, certs
-from app.engine import failover
+from app import backup_setup, certs, origin_auth
+from app.engine import rules, status_text, switching
 from app.providers import backups, cloudflare, edge, fastly
 from app.signals.dnscheck import Resolution
 from tests.test_failover import CF_IP, T0, feed, run, switches
@@ -374,13 +374,13 @@ def both(client, monkeypatch):
     async def check(state_, name, provider, **_kw):
         calls.append(provider)
         return result[provider]
-    monkeypatch.setattr(failover, "check_backup", check)
+    monkeypatch.setattr(switching, "check_backup", check)
     state.result, state.calls = result, calls
     return state
 
 
 def test_engine_uses_the_first_backup_that_passes_its_check(both):
-    assert failover.ready_backups(both.inventory.domains["example.com"]) == ["gcore", "fastly"]
+    assert rules.ready_backups(both.inventory.domains["example.com"]) == ["gcore", "fastly"]
     both.result["gcore"] = "example.com: HTTP 502 vía Gcore"
     both.feed = feed(True)
     run(both, T0)
@@ -416,14 +416,14 @@ def moved(both, monkeypatch):
     async def switch(state_, name, provider):
         targets.append(provider)
         return [[name, "CNAME → Gcore", f"CNAME → {provider}"]], False
-    monkeypatch.setattr(failover, "switch_to_backup", switch)
+    monkeypatch.setattr(switching, "switch_to_backup", switch)
     on_gcore(both)
     return targets
 
 
 def watch(state, now):
-    from app import tasks
-    asyncio.run(tasks.watch_backups(state, now=now))
+    from app.tasks import backup_checks
+    asyncio.run(backup_checks.watch_backups(state, now=now))
 
 
 def test_moves_to_the_next_backup_once_the_failure_is_confirmed(both, moved):
@@ -495,7 +495,7 @@ def test_a_backup_can_be_put_first_from_the_panel(both, client):
     assert "/respaldo/fastly/primero" in page and "/respaldo/gcore/primero" not in page
     r = client.post("/dominios/example.com/respaldo/fastly/primero", follow_redirects=True)
     assert "Fastly es ahora el primer CDN de respaldo" in r.text
-    assert failover.ready_backups(both.inventory.domains["example.com"]) == ["fastly", "gcore"]
+    assert rules.ready_backups(both.inventory.domains["example.com"]) == ["fastly", "gcore"]
     assert "/respaldo/gcore/primero" in r.text
     assert client.post("/dominios/example.com/respaldo/nope/primero").status_code == 404
 
@@ -539,17 +539,17 @@ def test_credentials_and_targets_are_saved_per_backup(both, client):
 
 
 def test_readiness_and_watch_check_each_backup(both):
-    from app import tasks
-    asyncio.run(tasks.check_backup_readiness(both, now=T0))
+    from app.tasks import backup_checks
+    asyncio.run(backup_checks.check_backup_readiness(both, now=T0))
     assert both.calls == ["gcore", "fastly"] and set(both.backup_ready) == {("example.com", "gcore"),
                                                                             ("example.com", "fastly")}
     both.calls.clear()
     both.resolutions = {h: Resolution(h, ("151.101.1.1",), "t.sni.global.fastly.net.", "fastly")
                         for h in ("example.com", "www.example.com")}
-    asyncio.run(tasks.check_backup_readiness(both, now=T0))
+    asyncio.run(backup_checks.check_backup_readiness(both, now=T0))
     assert both.calls == ["gcore"]  # Fastly serves it: watch_backups covers that one
     both.calls.clear()
-    asyncio.run(tasks.watch_backups(both, now=T0))
+    asyncio.run(backup_checks.watch_backups(both, now=T0))
     assert both.calls == ["fastly"]
 
 
@@ -571,9 +571,9 @@ def test_preparation_on_fastly_uses_the_shared_flow(both, monkeypatch, api):
     assert job.ok, job.lines
     b = both.inventory.domains["example.com"].backup("fastly")
     assert b.resource_id == "SVC1" and b.ssl_id == "CERT1"
-    assert both.events.get_value("origin_header_fastly:example.com") == backup_setup.fingerprint(
-        backup_setup.origin_secret(both.secrets, "fastly"))
-    assert backup_setup.origin_secret(both.secrets, "fastly") != backup_setup.origin_secret(both.secrets, "gcore")
+    assert both.events.get_value("origin_header_fastly:example.com") == origin_auth.fingerprint(
+        origin_auth.origin_secret(both.secrets, "fastly"))
+    assert origin_auth.origin_secret(both.secrets, "fastly") != origin_auth.origin_secret(both.secrets, "gcore")
     assert any("HTTP 200 via Fastly" in text for _level, text in job.lines)
     assert not any("dominios TLS" in text for _level, text in job.lines)  # 2 of the 5 included
     assert asyncio.run(fastly.tls_hostnames("tok")) == {"example.com", "www.example.com"}
@@ -592,14 +592,14 @@ def test_a_403_from_the_origin_vetoes_the_backup(both, monkeypatch):
         return True, "HTTP 403"
     monkeypatch.setattr(origin_health, "probe", probe)
     cfg = both.inventory.domains["example.com"]
-    problem = asyncio.run(failover.origin_rejects(both, cfg, "fastly"))
+    problem = asyncio.run(switching.origin_rejects(both, cfg, "fastly"))
     assert "HTTP 403" in problem and "origin-secrets --caddy" in problem
-    assert seen == [("192.0.2.10", "example.com", backup_setup.origin_secret(both.secrets, "fastly"))]
+    assert seen == [("192.0.2.10", "example.com", origin_auth.origin_secret(both.secrets, "fastly"))]
 
     async def accepted(ip, host, headers, timeout=10):
         return True, "HTTP 200"
     monkeypatch.setattr(origin_health, "probe", accepted)
-    assert asyncio.run(failover.origin_rejects(both, cfg, "fastly")) is None
+    assert asyncio.run(switching.origin_rejects(both, cfg, "fastly")) is None
 
 
 def test_simulation_remembers_which_backup_it_switched_to(both, client):
@@ -607,7 +607,7 @@ def test_simulation_remembers_which_backup_it_switched_to(both, client):
     both.feed = feed(True)
     run(both, T0)
     assert switches(both)[0].transition == "CF → FASTLY"
-    assert "En Fastly" in failover.describe(both, "example.com", now=T0)["text"]
+    assert "En Fastly" in status_text.describe(both, "example.com", now=T0)["text"]
     client.post("/dominios/example.com/volver", data={"confirm": "example.com"})
     back = switches(both)[0]
     assert back.transition == "FASTLY → CF" and all(before == "CNAME → Fastly" for _h, before, _a in back.dns_diff)

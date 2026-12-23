@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 
+from .engine.switching import DNS_BEFORE
+from .i18n import LANGS, translate
 from .providers import backups
 
 PERIODS = {7: timedelta(hours=1), 30: timedelta(hours=2), 60: timedelta(hours=4)}  # días -> paso de la serie
@@ -125,10 +127,8 @@ SEGMENT_KINDS = ("cloudflare", *backups.BACKUPS)  # el resto (origen, otro desti
 
 @lru_cache(maxsize=1)
 def _known_labels() -> dict[str, str | None]:
-    """Textos exactos del «antes» del diff (failover.DNS_BEFORE) en todos los idiomas -> tipo.
+    """Textos exactos del «antes» del diff (switching.DNS_BEFORE) en todos los idiomas -> tipo.
     «unknown» (tn("unknown")) no dice nada del estado: None."""
-    from .engine.failover import DNS_BEFORE
-    from .i18n import LANGS, translate
     labels: dict[str, str | None] = {}
     for kind, text in DNS_BEFORE.items():
         for lang in LANGS:

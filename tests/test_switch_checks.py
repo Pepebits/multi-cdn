@@ -11,7 +11,7 @@ import httpx
 import dns.resolver
 import pytest
 
-from app.engine import failover
+from app.engine import switching
 from app.providers import edge as edge_mod
 from app.providers import gcore
 from app.signals import dnscheck
@@ -198,7 +198,7 @@ def ready(client, monkeypatch):
 
 
 def check(state):
-    return asyncio.run(failover.check_backup(state, "example.com", "gcore"))
+    return asyncio.run(switching.check_backup(state, "example.com", "gcore"))
 
 
 def test_check_backup_passes_when_everything_answers(ready):

@@ -6,9 +6,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app import backup_setup, certs, error_reporting
+from app import backup_setup, certs, scrub
 from app.db import EventStore
-from app.engine import failover
+from app.engine import failover, switching
 from app.providers import gcore
 from tests.test_failover import T0, feed
 
@@ -17,26 +17,26 @@ ORIGIN, ORIGIN6 = "192.0.2.10", "2001:db8::10"
 
 @pytest.fixture
 def origins(monkeypatch):
-    monkeypatch.setattr(error_reporting, "_origin_ips", lambda: {ORIGIN, ORIGIN6})
+    monkeypatch.setattr(scrub, "_origin_ips", lambda: {ORIGIN, ORIGIN6})
 
 
 def test_exact_match_only(origins):
     text = f"connect to {ORIGIN}:443 failed; edge 192.0.2.100 and 192.0.2.1 fine; {ORIGIN}."
-    assert error_reporting.scrub_origin(text) == \
+    assert scrub.scrub_origin(text) == \
         "connect to [origin IP]:443 failed; edge 192.0.2.100 and 192.0.2.1 fine; [origin IP]."
 
 
 @pytest.mark.parametrize("form", ["2001:db8::10", "2001:0db8:0000:0000:0000:0000:0000:0010", "2001:DB8:0:0::10",
                                   "[2001:db8::10]:443"])
 def test_ipv6_in_any_notation(origins, form):
-    out = error_reporting.scrub_origin(f"source {form} refused")
+    out = scrub.scrub_origin(f"source {form} refused")
     assert "[origin IP]" in out and "db8" not in out.lower()
 
 
 def test_other_texts_unchanged(origins):
     for text in ("token rejected (HTTP 403)", "Gcore edge 198.51.100.7 answered 502", "2001:db8::11 is fine",
                  "version 1.2.3.4.5", "", None):
-        assert error_reporting.scrub_origin(text) == text
+        assert scrub.scrub_origin(text) == text
 
 
 def test_events_add_scrubs_before_storing_and_alerting(origins, tmp_path):
@@ -71,7 +71,7 @@ def test_engine_last_error_is_scrubbed(make_client, monkeypatch):
 
     async def broken(state_, name, provider):
         return f"origin {ORIGIN} refused the connection"
-    monkeypatch.setattr(failover, "check_backup", broken)
+    monkeypatch.setattr(switching, "check_backup", broken)
     state.feed = feed(True)
     asyncio.run(failover.evaluate(state, now=T0))
     assert "[origin IP]" in state.engine.get("example.com").last_error
@@ -114,7 +114,7 @@ def test_scrub_history_is_idempotent(origins, tmp_path):
     events.conn.execute("CREATE TABLE failover_state (domain TEXT PRIMARY KEY, last_error TEXT)")
     events.conn.execute("INSERT INTO failover_state VALUES ('example.com', ?), ('example.net', NULL)",
                         (f"switch failed: {ORIGIN}",))
-    events.scrubber = error_reporting.scrub_origin
+    events.scrubber = scrub.scrub_origin
     assert events.scrub_history() == 2
     stored = json.dumps([[e.summary, e.dns_diff, e.signals] for e in events.list()])
     assert ORIGIN not in stored and "2001:db8::10" not in stored and "198.51.100.7" in stored

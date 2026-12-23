@@ -12,10 +12,11 @@ from __future__ import annotations
 import logging
 
 from . import envfile
-from .credentials import ENV_LABEL, ENV_TOKENS, PROVIDERS, CredentialStore
+from .credentials import ENV_LABEL, PROVIDERS, CredentialStore
 from .db import EventStore
-from .i18n import N_, set_notify, tn
-from .secrets_store import CREDENTIALS, SecretStore
+from .i18n import N_, set_notify, tn, tr
+from .managed_secrets import CREDENTIALS, ENV_TOKENS
+from .secrets_store import SecretStore
 
 log = logging.getLogger("multicdn")
 PROVIDER_TOKEN = N_("{provider} token")
@@ -51,3 +52,20 @@ def sync(secrets: SecretStore, events: EventStore, creds: CredentialStore | None
         log.info("secrets: %s imported from %s", env, envfile.DISPLAY if from_file else "the environment")
         labels.append(text)
     return labels
+
+
+def env_mismatches(s) -> list[dict]:
+    """Secrets whose value in config/secrets.env differs from the panel's (the panel could not
+    write the file): on the next start the file replaces them. For Settings → System and open problems."""
+    out = []
+    for st in s.secrets.all_status():
+        if st.env_state in ("differs", "env_only"):
+            out.append({"label": st.label, "env": st.env, "state": st.env_state, "error": st.env_error})
+    for c in s.creds.list():
+        info = s.creds.env_status(c)
+        if info["state"] == "differs":
+            out.append({"label": tr("{provider} token", provider=c.provider_label), "env": info["env"],
+                        "state": "differs", "error": info["error"]})
+    for env in s.creds.env_removed():
+        out.append({"label": env, "env": env, "state": "env_only", "error": s.secrets.env_error(env)})
+    return out

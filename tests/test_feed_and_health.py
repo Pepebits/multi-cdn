@@ -10,7 +10,12 @@ import pytest
 
 from app import alerts, heartbeat
 from app import main as app_main
-from app import tasks
+from app import cloudflare_sync
+from app.engine import rules
+from app.tasks import backup_checks
+from app.tasks import dns as dns_task
+from app.tasks import feed as feed_task
+from app.tasks import loops
 from app.db import EventStore
 from app.signals import hayahora
 from app.signals.calendar import Calendar, Match
@@ -71,10 +76,10 @@ def test_fetch_feed_sends_etag_and_handles_304():
 def test_refresh_feed_on_304_keeps_data_and_refreshes_fetched_at(client):
     state = client.app.state.mc
     state.client, seen = feed_server([payload(), 304])
-    asyncio.run(tasks.refresh_feed(state))
+    asyncio.run(feed_task.refresh_feed(state))
     first = state.feed
     first.fetched_at = datetime.now(UTC) - timedelta(minutes=5)
-    asyncio.run(tasks.refresh_feed(state))
+    asyncio.run(feed_task.refresh_feed(state))
     assert seen == [None, '"v1"'] and state.feed is first
     assert datetime.now(UTC) - state.feed.fetched_at < timedelta(seconds=30) and state.feed_error is None
 
@@ -90,10 +95,10 @@ def quiet(client):
 
 
 def test_feed_interval_idle_and_setting(quiet, client):
-    assert tasks.feed_interval(quiet, T0) == 300
+    assert feed_task.feed_interval(quiet, T0) == 300
     r = client.post("/ajustes/operacion/feed", data={"seconds": "120"}, follow_redirects=False)
     assert "ok=" in r.headers["location"] and quiet.events.get_setting("feed_interval") == 120
-    assert tasks.feed_interval(quiet, T0) == 120
+    assert feed_task.feed_interval(quiet, T0) == 120
     for bad in ("100", "600", "x"):
         r = client.post("/ajustes/operacion/feed", data={"seconds": bad}, follow_redirects=False)
         assert "error=" in r.headers["location"]
@@ -105,46 +110,46 @@ def test_feed_interval_idle_and_setting(quiet, client):
 
 
 def test_feed_interval_fast_conditions(quiet):
-    lead_max = max(tasks.failover.match_lead(quiet, p) for p in tasks.failover.PRIORITIES)
+    lead_max = max(rules.match_lead(quiet, p) for p in rules.PRIORITIES)
     cases = []
     quiet.feed_error = "ConnectError: x"
-    cases.append(tasks.feed_interval(quiet, T0))
+    cases.append(feed_task.feed_interval(quiet, T0))
     quiet.feed_error = None
-    cases.append(tasks.feed_interval(quiet, T0 + timedelta(minutes=11)))  # stale feed
+    cases.append(feed_task.feed_interval(quiet, T0 + timedelta(minutes=11)))  # stale feed
     quiet.calendar = None
-    cases.append(tasks.feed_interval(quiet, T0))
+    cases.append(feed_task.feed_interval(quiet, T0))
     quiet.calendar = Calendar([Match("LaLiga", "Home", "Away", T0 + lead_max - timedelta(minutes=1), "STATUS_SCHEDULED")],
                               fetched_at=T0)
-    cases.append(tasks.feed_interval(quiet, T0))  # match window (longest lead)
+    cases.append(feed_task.feed_interval(quiet, T0))  # match window (longest lead)
     quiet.calendar = Calendar([], fetched_at=T0 - timedelta(days=4))  # older than calendar.KEEP
-    cases.append(tasks.feed_interval(quiet, T0))  # expired calendar
+    cases.append(feed_task.feed_interval(quiet, T0))  # expired calendar
     quiet.calendar = Calendar([], fetched_at=T0)
-    assert tasks.feed_interval(quiet, T0) == 300
+    assert feed_task.feed_interval(quiet, T0) == 300
     quiet.resolutions = {"example.com": Resolution("example.com", ("198.51.100.200",), "cl-x.gcorecdn.com.", "gcore")}
-    cases.append(tasks.feed_interval(quiet, T0))
+    cases.append(feed_task.feed_interval(quiet, T0))
     quiet.resolutions = {}
     es = quiet.engine.get("example.com")
     es.sim_backup = True
     quiet.engine.save(es)
-    cases.append(tasks.feed_interval(quiet, T0))
+    cases.append(feed_task.feed_interval(quiet, T0))
     es.sim_backup = None
     quiet.engine.save(es)
     quiet.blocked_domains.add("example.com")
-    cases.append(tasks.feed_interval(quiet, T0))
+    cases.append(feed_task.feed_interval(quiet, T0))
     quiet.blocked_domains.clear()
-    assert tasks.feed_interval(quiet, T0) == 300
-    quiet.feed = hayahora.parse_feed(payload(T0, extra_blocked=tasks.FEED_FAST_MASS), fetched_at=T0)
-    cases.append(tasks.feed_interval(quiet, T0))
+    assert feed_task.feed_interval(quiet, T0) == 300
+    quiet.feed = hayahora.parse_feed(payload(T0, extra_blocked=feed_task.FEED_FAST_MASS), fetched_at=T0)
+    cases.append(feed_task.feed_interval(quiet, T0))
     assert cases == [90] * len(cases)
 
 
 def test_feed_interval_logs_only_mode_changes(quiet, caplog):
     caplog.set_level("INFO", logger="multicdn")
     for _ in range(3):
-        tasks.feed_interval(quiet, T0)
+        feed_task.feed_interval(quiet, T0)
     quiet.calendar = None
-    tasks.feed_interval(quiet, T0)
-    tasks.feed_interval(quiet, T0, quiet=True)
+    feed_task.feed_interval(quiet, T0)
+    feed_task.feed_interval(quiet, T0, quiet=True)
     lines = [r.getMessage() for r in caplog.records if "feed polling" in r.getMessage()]
     assert lines == ["feed polling: every 300 s (idle)", "feed polling: every 90 s (no match calendar)"]
 
@@ -159,10 +164,10 @@ def test_loop_accepts_a_callable_interval(monkeypatch):
 
     async def task():
         runs.append(1)
-    monkeypatch.setattr(tasks.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(loops.asyncio, "sleep", fake_sleep)
     values = iter([300, 90])
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(tasks._loop(lambda: next(values), task))
+        asyncio.run(loops._loop(lambda: next(values), task))
     assert waits == [300, 90] and len(runs) == 2
 
 
@@ -172,14 +177,14 @@ def test_feed_down_alerts_once_after_second_failure_and_recovers(client, tmp_pat
     state = client.app.state.mc
     down = httpx.ConnectError("refused")
     state.client, _ = feed_server([down, down, down, payload(datetime.now(UTC))])
-    asyncio.run(tasks.refresh_feed(state, now=T0))
+    asyncio.run(feed_task.refresh_feed(state, now=T0))
     assert state.feed_error and not summaries(state)  # an isolated failure is silent
     # The open problem lives in the database: a restart in between keeps it.
     state.events = EventStore(os.environ["MULTICDN_DB"])
-    asyncio.run(tasks.refresh_feed(state, now=T0 + timedelta(seconds=95)))
-    asyncio.run(tasks.refresh_feed(state, now=T0 + timedelta(seconds=190)))
+    asyncio.run(feed_task.refresh_feed(state, now=T0 + timedelta(seconds=95)))
+    asyncio.run(feed_task.refresh_feed(state, now=T0 + timedelta(seconds=190)))
     assert summaries(state) == ["Feed de bloqueos no disponible (ConnectError)"]
-    asyncio.run(tasks.refresh_feed(state, now=T0 + timedelta(minutes=7)))
+    asyncio.run(feed_task.refresh_feed(state, now=T0 + timedelta(minutes=7)))
     assert state.feed_error is None
     assert summaries(state)[0] == "El feed de bloqueos vuelve a estar disponible (caído 7 min)"
     assert not alerts.active(state, "feed_down")
@@ -195,11 +200,11 @@ def test_a_broken_feed_is_rejected_and_never_reads_as_no_blocks(client):
     renamed = {"lastUpdate": ts, "items": good["data"]}
     one_isp = {"lastUpdate": ts, "data": [e for e in good["data"] if e["isp"] == "Movistar"]}
     state.client, _ = feed_server([good, {"lastUpdate": ts, "data": []}, renamed, one_isp])
-    asyncio.run(tasks.refresh_feed(state, now=now))
+    asyncio.run(feed_task.refresh_feed(state, now=now))
     first = state.feed
     assert first.state(CF_IP, "Movistar").blocked
     for reason in ("solo 0 IPs", "solo 0 IPs", "solo 1 de las operadoras"):
-        asyncio.run(tasks.refresh_feed(state, now=now))
+        asyncio.run(feed_task.refresh_feed(state, now=now))
         assert state.feed is first and reason in state.feed_error
 
 
@@ -221,8 +226,8 @@ def test_feed_format_alert_says_why(client):
     state = client.app.state.mc
     ts = T0.strftime("%Y-%m-%d %H:%M:%SZ")
     state.client, _ = feed_server([{"lastUpdate": ts, "data": []}] * 2)
-    asyncio.run(tasks.refresh_feed(state, now=T0))
-    asyncio.run(tasks.refresh_feed(state, now=T0 + timedelta(seconds=95)))
+    asyncio.run(feed_task.refresh_feed(state, now=T0))
+    asyncio.run(feed_task.refresh_feed(state, now=T0 + timedelta(seconds=95)))
     assert summaries(state) == ["Feed de bloqueos no disponible (solo 0 IPs en vez de miles)"]
 
 
@@ -231,7 +236,7 @@ def test_feed_format_alert_says_why(client):
 @pytest.fixture
 def ready_state(client, monkeypatch):
     """example.com prepared on Gcore and on Cloudflare; check_backup answers from `result`."""
-    from app.engine import failover
+    from app.engine import switching
     from app.signals.dnscheck import Resolution
     state = client.app.state.mc
     state.store.set_gcore("example.com", 33, 22, (T0 + timedelta(days=80)).isoformat(), "cl-test.gcorecdn.com",
@@ -243,23 +248,23 @@ def ready_state(client, monkeypatch):
     async def check(state_, name, provider):
         result["calls"].append(name)
         return result["problem"]
-    monkeypatch.setattr(failover, "check_backup", check)
+    monkeypatch.setattr(switching, "check_backup", check)
     state.result = result
     return state
 
 
 def test_readiness_check_alerts_on_the_retry_and_recovers(ready_state):
     state = ready_state
-    asyncio.run(tasks.check_backup_readiness(state, now=T0))
+    asyncio.run(backup_checks.check_backup_readiness(state, now=T0))
     assert state.result["calls"] == ["example.com"]  # example.net is not prepared: skipped
-    assert not summaries(state) and tasks.backup_ready_interval(state) == tasks.BACKUP_READY_RETRY
-    asyncio.run(tasks.check_backup_readiness(state, now=T0 + timedelta(minutes=10)))
+    assert not summaries(state) and backup_checks.backup_ready_interval(state) == backup_checks.BACKUP_READY_RETRY
+    asyncio.run(backup_checks.check_backup_readiness(state, now=T0 + timedelta(minutes=10)))
     assert summaries(state) == ["Gcore no podría servir example.com si hubiera que cambiar ahora: "
                                 "example.com: HTTP 502 via Gcore"]
     state.result["problem"] = None
-    asyncio.run(tasks.check_backup_readiness(state, now=T0 + timedelta(minutes=20)))
+    asyncio.run(backup_checks.check_backup_readiness(state, now=T0 + timedelta(minutes=20)))
     assert summaries(state)[0] == "Gcore vuelve a estar listo para servir example.com (falló durante 20 min)"
-    assert tasks.backup_ready_interval(state) == tasks.BACKUP_READY_INTERVAL
+    assert backup_checks.backup_ready_interval(state) == backup_checks.BACKUP_READY_INTERVAL
 
 
 def test_readiness_skips_domains_already_on_gcore(ready_state):
@@ -267,7 +272,7 @@ def test_readiness_skips_domains_already_on_gcore(ready_state):
     state = ready_state
     state.resolutions = {h: Resolution(h, ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore")
                          for h in ("example.com", "www.example.com")}
-    asyncio.run(tasks.check_backup_readiness(state, now=T0))
+    asyncio.run(backup_checks.check_backup_readiness(state, now=T0))
     assert state.result["calls"] == []  # watch_backups covers it while it serves
 
 
@@ -289,15 +294,15 @@ def test_propagation_time_is_recorded_when_public_dns_shows_the_switch(client):
     from app.signals.dnscheck import Resolution
     state = client.app.state.mc
     hosts = ["example.com", "www.example.com"]
-    tasks.expect_dns(state, "example.com", "gcore", hosts, now=T0)
+    dns_task.expect_dns(state, "example.com", "gcore", hosts, now=T0)
     state.resolutions = {h: Resolution(h, (CF_IP,), None, "cloudflare") for h in hosts}
-    tasks.check_propagation(state, now=T0 + timedelta(seconds=40))
+    dns_task.check_propagation(state, now=T0 + timedelta(seconds=40))
     assert not summaries(state, "verify")  # still on Cloudflare
     state.resolutions["example.com"] = Resolution("example.com", ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore")
-    tasks.check_propagation(state, now=T0 + timedelta(seconds=70))
+    dns_task.check_propagation(state, now=T0 + timedelta(seconds=70))
     assert not summaries(state, "verify")  # only one of the two hostnames
     state.resolutions["www.example.com"] = Resolution("www.example.com", ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore")
-    tasks.check_propagation(state, now=T0 + timedelta(seconds=135))
+    dns_task.check_propagation(state, now=T0 + timedelta(seconds=135))
     assert summaries(state, "verify") == ["El DNS público ya muestra example.com en Gcore 2 min 15 s después del cambio"]
     assert not state.pending_dns
 
@@ -305,11 +310,11 @@ def test_propagation_time_is_recorded_when_public_dns_shows_the_switch(client):
 def test_propagation_that_never_happens_raises_an_alert(client):
     from app.signals.dnscheck import Resolution
     state = client.app.state.mc
-    tasks.expect_dns(state, "example.com", "cloudflare", ["example.com"], now=T0)
+    dns_task.expect_dns(state, "example.com", "cloudflare", ["example.com"], now=T0)
     state.resolutions = {"example.com": Resolution("example.com", ("5.188.126.61",), "cl-test.gcorecdn.com.", "gcore")}
-    tasks.check_propagation(state, now=T0 + timedelta(minutes=29))
+    dns_task.check_propagation(state, now=T0 + timedelta(minutes=29))
     assert not summaries(state)
-    tasks.check_propagation(state, now=T0 + timedelta(minutes=31))
+    dns_task.check_propagation(state, now=T0 + timedelta(minutes=31))
     assert summaries(state)[0].startswith("El DNS público aún no muestra example.com en Cloudflare 30 min")
     assert not state.pending_dns
 
@@ -323,15 +328,15 @@ def test_engine_passes_the_switched_hostnames_to_its_callback(client, monkeypatc
     async def evaluate(state_, now=None, on_switched=None):
         on_switched("example.com", "gcore", ["example.com", "www.example.com"])
     monkeypatch.setattr(failover, "evaluate", evaluate)
-    monkeypatch.setattr(tasks, "recheck_dns_soon", lambda *a: seen.append("recheck") or asyncio.sleep(0))
-    asyncio.run(tasks.run_engine(state))
+    monkeypatch.setattr(dns_task, "recheck_dns_soon", lambda *a: seen.append("recheck") or asyncio.sleep(0))
+    asyncio.run(dns_task.run_engine(state))
     assert state.pending_dns["example.com"][:2] == ("gcore", ["example.com", "www.example.com"])
 
 
 # ---------------------------------------------------------------- Gcore while it serves
 
 def test_gcore_watch_alerts_on_the_second_failure_and_recovers(client, monkeypatch):
-    from app.engine import failover
+    from app.engine import switching
     from app.signals.dnscheck import Resolution
     state = client.app.state.mc
     state.store.set_gcore("example.com", 33, 22, (T0 + timedelta(days=80)).isoformat(), "cl-test.gcorecdn.com",
@@ -343,22 +348,22 @@ def test_gcore_watch_alerts_on_the_second_failure_and_recovers(client, monkeypat
 
     async def check(state_, name, provider):
         return result[0]
-    monkeypatch.setattr(failover, "check_backup", check)
-    asyncio.run(tasks.watch_backups(state, now=T0))
+    monkeypatch.setattr(switching, "check_backup", check)
+    asyncio.run(backup_checks.watch_backups(state, now=T0))
     assert not summaries(state, "error")  # one failed check is not enough
-    asyncio.run(tasks.watch_backups(state, now=T0 + timedelta(minutes=5)))
+    asyncio.run(backup_checks.watch_backups(state, now=T0 + timedelta(minutes=5)))
     assert summaries(state, "error") == ["Gcore no está sirviendo example.com: example.com: no response from the "
                                          "Gcore edge (TimeoutError)"]
-    asyncio.run(tasks.watch_backups(state, now=T0 + timedelta(minutes=10)))
+    asyncio.run(backup_checks.watch_backups(state, now=T0 + timedelta(minutes=10)))
     assert len(summaries(state, "error")) == 1  # once, not every check
     result[0] = None
-    asyncio.run(tasks.watch_backups(state, now=T0 + timedelta(minutes=15)))
+    asyncio.run(backup_checks.watch_backups(state, now=T0 + timedelta(minutes=15)))
     assert summaries(state)[0] == "Gcore vuelve a servir example.com (falló durante 15 min)"
     assert not alerts.active(state, "gcore_serving:")
 
 
 def test_gcore_watch_skips_domains_on_cloudflare(client, monkeypatch):
-    from app.engine import failover
+    from app.engine import switching
     from app.signals.dnscheck import Resolution
     state = client.app.state.mc
     state.resolutions = {h: Resolution(h, (CF_IP,), None, "cloudflare") for h in ("example.com", "www.example.com")}
@@ -366,8 +371,8 @@ def test_gcore_watch_skips_domains_on_cloudflare(client, monkeypatch):
 
     async def check(state_, name, provider):
         called.append(name)
-    monkeypatch.setattr(failover, "check_backup", check)
-    asyncio.run(tasks.watch_backups(state, now=T0))
+    monkeypatch.setattr(switching, "check_backup", check)
+    asyncio.run(backup_checks.watch_backups(state, now=T0))
     assert called == []
 
 
@@ -386,26 +391,26 @@ def cf_state(make_client, monkeypatch):
         if result["fail"]:
             raise RuntimeError("HTTP 403: origin 192.0.2.10 rejected")
         return []
-    monkeypatch.setattr(tasks.cf, "list_records", records)
+    monkeypatch.setattr(cloudflare_sync.cf, "list_records", records)
     state.result = result
     return state
 
 
 def test_cloudflare_read_failure_alerts_once_and_recovers(cf_state):
-    asyncio.run(tasks.refresh_cloudflare(cf_state, alert=False))
+    asyncio.run(cloudflare_sync.refresh_cloudflare(cf_state, alert=False))
     assert cf_state.cf_sync_errors["example.com"] == "HTTP 403: origin [origin IP] rejected"
-    tasks.check_cloudflare_read(cf_state, T0)
-    tasks.check_cloudflare_read(cf_state, T0 + timedelta(minutes=5))
+    cloudflare_sync.check_cloudflare_read(cf_state, T0)
+    cloudflare_sync.check_cloudflare_read(cf_state, T0 + timedelta(minutes=5))
     assert not summaries(cf_state)
-    tasks.check_cloudflare_read(cf_state, T0 + timedelta(minutes=9))
-    tasks.check_cloudflare_read(cf_state, T0 + timedelta(minutes=14))
+    cloudflare_sync.check_cloudflare_read(cf_state, T0 + timedelta(minutes=9))
+    cloudflare_sync.check_cloudflare_read(cf_state, T0 + timedelta(minutes=14))
     alerts_ = summaries(cf_state)
     assert len(alerts_) == 1 and "«Main»" in alerts_[0] and "1 dominio(s)" in alerts_[0]
     assert "192.0.2.10" not in alerts_[0]
     cf_state.result["fail"] = False
-    asyncio.run(tasks.refresh_cloudflare(cf_state, alert=False))
+    asyncio.run(cloudflare_sync.refresh_cloudflare(cf_state, alert=False))
     assert "example.com" in cf_state.cf_ok_at and "example.com" not in cf_state.cf_sync_errors
-    tasks.check_cloudflare_read(cf_state, T0 + timedelta(minutes=20))
+    cloudflare_sync.check_cloudflare_read(cf_state, T0 + timedelta(minutes=20))
     assert summaries(cf_state)[0] == "Cloudflare vuelve a poder leerse con la credencial «Main» (falló durante 20 min)"
 
 
@@ -415,51 +420,51 @@ def test_cloudflare_html_error_page_does_not_stop_the_read(cf_state, monkeypatch
 
     async def html_page(token, zone_id):
         raise _json.JSONDecodeError("Expecting value", "<html>502 Bad Gateway</html>", 0)
-    monkeypatch.setattr(tasks.cf, "list_records", html_page)
-    asyncio.run(tasks.refresh_cloudflare(cf_state, alert=False))
+    monkeypatch.setattr(cloudflare_sync.cf, "list_records", html_page)
+    asyncio.run(cloudflare_sync.refresh_cloudflare(cf_state, alert=False))
     assert "example.com" in cf_state.cf_sync_errors and cf_state.cf_sync_at is not None
 
 
 def test_cloudflare_outage_alert_says_so_instead_of_blaming_the_token(cf_state, monkeypatch):
     async def outage(token, zone_id):
-        raise tasks.cf.CloudflareUnavailable(502)
-    monkeypatch.setattr(tasks.cf, "list_records", outage)
-    asyncio.run(tasks.refresh_cloudflare(cf_state, alert=False))
+        raise cloudflare_sync.cf.CloudflareUnavailable(502)
+    monkeypatch.setattr(cloudflare_sync.cf, "list_records", outage)
+    asyncio.run(cloudflare_sync.refresh_cloudflare(cf_state, alert=False))
     assert "example.com" in cf_state.cf_outage
-    tasks.check_cloudflare_read(cf_state, T0)
-    tasks.check_cloudflare_read(cf_state, T0 + timedelta(minutes=9))
+    cloudflare_sync.check_cloudflare_read(cf_state, T0)
+    cloudflare_sync.check_cloudflare_read(cf_state, T0 + timedelta(minutes=9))
     (text,) = summaries(cf_state)
     assert text.startswith("La API de Cloudflare no responde") and "HTTP 502" in text
     assert "cloudflarestatus.com" in text and "revisa el token" not in text
     cf_state.result["fail"] = False
     monkeypatch.undo()
-    monkeypatch.setattr(tasks.cf, "list_records", lambda *a: asyncio.sleep(0, []))
-    asyncio.run(tasks.refresh_cloudflare(cf_state, alert=False))
+    monkeypatch.setattr(cloudflare_sync.cf, "list_records", lambda *a: asyncio.sleep(0, []))
+    asyncio.run(cloudflare_sync.refresh_cloudflare(cf_state, alert=False))
     assert "example.com" not in cf_state.cf_outage
 
 
 def test_cloudflare_outage_that_turns_into_a_token_error_alerts_again(cf_state, monkeypatch):
     async def outage(token, zone_id):
-        raise tasks.cf.CloudflareUnavailable(502)
-    monkeypatch.setattr(tasks.cf, "list_records", outage)
-    asyncio.run(tasks.refresh_cloudflare(cf_state, alert=False))
-    tasks.check_cloudflare_read(cf_state, T0)
-    tasks.check_cloudflare_read(cf_state, T0 + timedelta(minutes=9))
+        raise cloudflare_sync.cf.CloudflareUnavailable(502)
+    monkeypatch.setattr(cloudflare_sync.cf, "list_records", outage)
+    asyncio.run(cloudflare_sync.refresh_cloudflare(cf_state, alert=False))
+    cloudflare_sync.check_cloudflare_read(cf_state, T0)
+    cloudflare_sync.check_cloudflare_read(cf_state, T0 + timedelta(minutes=9))
 
     async def rejected(token, zone_id):
         raise RuntimeError("Cloudflare: Invalid token")
-    monkeypatch.setattr(tasks.cf, "list_records", rejected)
-    asyncio.run(tasks.refresh_cloudflare(cf_state, alert=False))
-    tasks.check_cloudflare_read(cf_state, T0 + timedelta(minutes=10))
+    monkeypatch.setattr(cloudflare_sync.cf, "list_records", rejected)
+    asyncio.run(cloudflare_sync.refresh_cloudflare(cf_state, alert=False))
+    cloudflare_sync.check_cloudflare_read(cf_state, T0 + timedelta(minutes=10))
     texts = summaries(cf_state)
     assert len(texts) == 2 and "revisa el token" in texts[0] and texts[1].startswith("La API de Cloudflare no responde")
 
 
 def test_cloudflare_read_without_alerts_from_the_cli(cf_state):
     for _ in range(2):
-        asyncio.run(tasks.refresh_cloudflare(cf_state, alert=False))
+        asyncio.run(cloudflare_sync.refresh_cloudflare(cf_state, alert=False))
     assert not alerts.active(cf_state, "cf_read:") and not summaries(cf_state)
-    asyncio.run(tasks.refresh_cloudflare(cf_state))  # the panel's loop does alert (from 8 min)
+    asyncio.run(cloudflare_sync.refresh_cloudflare(cf_state))  # the panel's loop does alert (from 8 min)
     assert alerts.active(cf_state, "cf_read:")
 
 

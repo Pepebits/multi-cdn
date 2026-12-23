@@ -40,11 +40,14 @@ import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import envparse
-from .credentials import ENV_TOKENS
 from .i18n import N_
-from .secrets_store import CREDENTIALS, SecretStore
+from .managed_secrets import CREDENTIALS, ENV_TOKENS
+
+if TYPE_CHECKING:  # secrets_store imports this module
+    from .secrets_store import SecretStore
 
 log = logging.getLogger("multicdn")
 MANAGED = frozenset({env for _label, env, _help in CREDENTIALS.values()} | set(ENV_TOKENS.values()))

@@ -9,11 +9,10 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup
 
 from .. import event_codes
-from ..auth import totp_uri
+from ..auth import RECOVERY_LOW, totp_uri
 from ..i18n import tn, tr
 from .common import (
     LOCK_MSG,
-    RECOVERY_LOW,
     _auth_page,
     _card,
     _client_ip,

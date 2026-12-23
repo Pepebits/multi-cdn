@@ -1,7 +1,7 @@
 """Controlador Multi-CDN: crea la app web, arranca las tareas periódicas y aplica la seguridad.
 
 Las páginas están en app/routes (una sección por módulo), el estado compartido en app/state.py
-y las tareas de fondo en app/tasks.py."""
+y las tareas de fondo en app/tasks."""
 
 from __future__ import annotations
 
@@ -22,13 +22,11 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 
-from . import block_check, disk, env_sync, error_reporting, heartbeat, i18n, origin_health, proxy, summary, watchdog
+from . import env_sync, error_reporting, i18n, proxy, watchdog
 from .auth import AuthStore
 from .config import load_dotenv, load_inventory
 from .credentials import CredentialStore
 from .db import EventStore
-from .backup_setup import renew_and_check
-from .usage import refresh_usage
 from .i18n import tr
 from .inventory_store import InventoryStore
 from .notifier import Notifier
@@ -44,34 +42,9 @@ from .routes.common import (
 )
 from .secrets_store import SecretStore
 from .state import State
-from .tasks import (
-    BACKUP_INTERVAL,
-    CALENDAR_INTERVAL,
-    CF_SYNC_INTERVAL,
-    DNS_INTERVAL,
-    BACKUP_WATCH_INTERVAL,
-    check_backup_readiness,
-    backup_ready_interval,
-    HEARTBEAT_INTERVAL,
-    ORIGIN_HEALTH_INTERVAL,
-    PRUNE_INTERVAL,
-    RENEW_INTERVAL,
-    USAGE_INTERVAL,
-    _delayed_loop,
-    _loop,
-    check_firewall,
-    daily_backup,
-    feed_interval,
-    prune_events,
-    refresh_calendar,
-    sync_cloudflare,
-    CHANNEL_RECHECK_INTERVAL,
-    recheck_channels,
-    refresh_dns,
-    refresh_feed,
-    restore_block_state,
-    watch_backups,
-)
+from .tasks import schedule
+from .tasks.blocks import restore_block_state
+from .tasks.maintenance import prune_events
 
 log = logging.getLogger("multicdn")
 WEB = Path(__file__).parent / "web"
@@ -90,7 +63,7 @@ async def lifespan(app: FastAPI):
         with suppress(FileNotFoundError):
             store.import_inventory(load_inventory())
     events = EventStore(db_path)
-    load_notify_lang(events)
+    env_sync.load_notify_lang(events)
     env_sync.sync(secrets, events, creds)  # config/secrets.env has priority at startup
     events.listeners.append(Notifier(secrets, events=events))
     state = State(
@@ -104,28 +77,7 @@ async def lifespan(app: FastAPI):
     restore_block_state(state)
     state.auth.purge_expired()
     await prune_events(state)
-    tasks = []
-    from . import firewall_status
-    if os.environ.get("MULTICDN_OFFLINE") != "1":
-        tasks = [
-            asyncio.create_task(_loop(CALENDAR_INTERVAL, refresh_calendar, state)),
-            asyncio.create_task(_loop(lambda: feed_interval(state), refresh_feed, state)),
-            asyncio.create_task(_loop(DNS_INTERVAL, refresh_dns, state)),
-            asyncio.create_task(_loop(CF_SYNC_INTERVAL, sync_cloudflare, state)),
-            asyncio.create_task(_loop(PRUNE_INTERVAL, prune_events, state)),
-            asyncio.create_task(_delayed_loop(300, RENEW_INTERVAL, renew_and_check, state)),
-            asyncio.create_task(_delayed_loop(20, USAGE_INTERVAL, refresh_usage, state)),
-            asyncio.create_task(_delayed_loop(600, BACKUP_INTERVAL, daily_backup, state)),
-            asyncio.create_task(_loop(int(firewall_status.CHECK_INTERVAL.total_seconds()), check_firewall, state)),
-            asyncio.create_task(_delayed_loop(120, HEARTBEAT_INTERVAL, heartbeat.beat, state)),
-            asyncio.create_task(_delayed_loop(15, ORIGIN_HEALTH_INTERVAL, origin_health.check, state)),
-            asyncio.create_task(_delayed_loop(60, BACKUP_WATCH_INTERVAL, watch_backups, state)),
-            asyncio.create_task(_delayed_loop(180, lambda: backup_ready_interval(state), check_backup_readiness, state)),
-            asyncio.create_task(_delayed_loop(240, summary.CHECK_INTERVAL, summary.weekly_summary, state)),
-            asyncio.create_task(_delayed_loop(30, disk.INTERVAL, disk.check, state)),
-            asyncio.create_task(_delayed_loop(90, CHANNEL_RECHECK_INTERVAL, recheck_channels, state)),
-            asyncio.create_task(_delayed_loop(75, block_check.CHECK_INTERVAL, block_check.check, state)),
-        ]
+    tasks = [] if os.environ.get("MULTICDN_OFFLINE") == "1" else schedule.start(state)
     watchdog.report_previous_exit(state)
     if watchdog.enabled():
         dog = watchdog.Watchdog(state)
@@ -155,9 +107,6 @@ def set_language(request: Request, lang: str, next: str = "/"):
         response.set_cookie(i18n.COOKIE, code, max_age=365 * 86400, httponly=True, samesite="lax",
                             secure=_cookie_secure(request))
     return response
-
-
-load_notify_lang = env_sync.load_notify_lang  # the CLI and the runbook import it from here
 
 
 @app.middleware("http")

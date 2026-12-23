@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from . import event_codes, stats
-from .engine import failover
+from .engine import rules
 from .i18n import format_when, notify_lang, tn, tnn
 
 WEEKDAY, HOUR = 0, 7          # Monday, 07:00 UTC (08:00 in Spain in winter)
@@ -59,7 +59,7 @@ def build(state, now: datetime) -> tuple[str, list[str], dict]:
     domain_lines = len(lines)
     if state.feed is not None:
         series = stats.mass_series(state.feed, start, now, timedelta(hours=1))
-        hours = sum(1 for _, v in series if v >= failover.MASS_BLOCK)
+        hours = sum(1 for _, v in series if v >= rules.MASS_BLOCK)
         if hours:
             lines.append(tnn("Mass block: {n} hour", "Mass block: {n} hours", hours))
     from .problems import open_problems

@@ -55,13 +55,13 @@ def test_settings_validate_and_send(client):
 
 
 def test_an_engine_that_never_completed_a_cycle_counts_from_the_start(client):
-    from app.engine import failover
+    from app.engine import rules
     state = client.app.state.mc
     cf = state.creds.add("cloudflare", "CF", "cf-token-123456")
     state.store.set_credentials("example.com", cf)
     state.reload()
     state.events.set_setting("auto_switch", 1)
-    assert any(failover.eligible(d) for d in state.inventory.domains.values())
+    assert any(rules.eligible(d) for d in state.inventory.domains.values())
     state.engine_ok_at = None  # e.g. a damaged row makes every cycle fail from the start
     state.started_at = NOW - timedelta(minutes=5)
     assert "engine" not in heartbeat.liveness(state, NOW)

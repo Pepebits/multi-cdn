@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from .error_reporting import scrub_origin
+from .scrub import scrub_origin
 from .i18n import tr
 
 log = logging.getLogger("multicdn")

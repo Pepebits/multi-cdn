@@ -72,15 +72,15 @@ def test_a_good_copy_passes_verify_and_a_damaged_one_does_not(client, tmp_path):
 def test_daily_backup_alerts_when_the_copy_fails_and_when_it_works_again(client, monkeypatch):
     import asyncio
     from app import backup as backup_mod
-    from app import tasks
+    from app.tasks import maintenance
     state = client.app.state.mc
     real_backup = backup_mod.backup
     monkeypatch.setattr(backup_mod, "backup", lambda: (_ for _ in ()).throw(OSError(28, "No space left on device")))
-    asyncio.run(tasks.daily_backup(state))
+    asyncio.run(maintenance.daily_backup(state))
     errors = [e.summary for e in state.events.list(limit=5) if e.kind == "error"]
     assert errors == ["Ha fallado la copia diaria de la base de datos: OSError: [Errno 28] No space left on device"]
     monkeypatch.setattr(backup_mod, "backup", real_backup)  # only this: undo() would also drop the client's env
-    asyncio.run(tasks.daily_backup(state))
+    asyncio.run(maintenance.daily_backup(state))
     assert state.events.list(limit=1)[0].summary == "La copia diaria de la base de datos vuelve a funcionar"
 
 

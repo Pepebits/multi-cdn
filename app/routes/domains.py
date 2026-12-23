@@ -11,23 +11,20 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from .. import alerts, block_check, zone_watch
-from ..engine import failover
-from ..engine.failover import SwitchFailed
-from ..backup_setup import RENEW_BEFORE, Job, fingerprint, origin_cdns, origin_secret, prepare_domain
+from ..engine import rules, status_text, switching
+from ..engine.switching import SwitchFailed
+from ..backup_setup import RENEW_BEFORE, Job, prepare_domain
 from ..i18n import N_, tn, tr
+from ..origin_auth import fingerprint, origin_cdns, origin_secret
 from ..providers import cloudflare as cf
 from ..providers import backups
 from ..providers.cloudflare import OriginExposureError, plan_to_backup
 from ..signals import calendar as match_calendar
 from ..state import State
-from ..tasks import (
-    spawn,
-    check_backup_ready,
-    expect_dns,
-    recheck_dns_soon,
-    refresh_cloudflare,
-    run_engine,
-)
+from ..cloudflare_sync import refresh_cloudflare
+from ..tasks.backup_checks import check_backup_ready
+from ..tasks.dns import expect_dns, recheck_dns_soon, run_engine
+from ..tasks.loops import spawn
 from ..views import build_domain
 from .common import (
     _actor,
@@ -51,8 +48,8 @@ async def dominios(request: Request):
     return templates.TemplateResponse(request, "dominios.html", _common(
         request, "dominios",
         domains=s.views(),
-        changes={n: failover.change_indicator(s, n) for n in s.inventory.domains},
-        autos={n: failover.describe(s, n) for n in s.inventory.domains},
+        changes={n: status_text.change_indicator(s, n) for n in s.inventory.domains},
+        autos={n: status_text.describe(s, n) for n in s.inventory.domains},
         servers=list(s.inventory.servers),
         cf_creds=s.creds.list("cloudflare"),
     ))
@@ -156,7 +153,7 @@ async def dominio(request: Request, name: str):
         servers=list(s.inventory.servers), events=s.events.list(domain=name, limit=10),
         cf_creds=s.creds.list("cloudflare"), job=s.jobs.get(name),
         backup_cards=backup_cards(s, name),
-        auto=failover.describe(s, name), maintenance_options={k: tr(v) for k, v in MAINTENANCE_OPTIONS.items()},
+        auto=status_text.describe(s, name), maintenance_options={k: tr(v) for k, v in MAINTENANCE_OPTIONS.items()},
         origin_header=origin_header_view(s, name),
         inventory_servers={sid: bool(srv.origin_ipv4) for sid, srv in s.inventory.servers.items()},
         tl=domain_timeline_view(s, name),
@@ -170,7 +167,7 @@ def backup_cards(s: State, name: str) -> list[dict]:
     others it could use."""
     cfg = s.inventory.domains[name]
     order = [b.provider for b in cfg.backups] + [k for k in backups.BACKUPS if not cfg.backup(k)]
-    ready = failover.ready_backups(cfg)
+    ready = rules.ready_backups(cfg)
     cards = []
     for position, provider in enumerate(order):
         entry = cfg.backup(provider)
@@ -464,7 +461,7 @@ async def _delete_domain(request, s, name, domain, back, dns_action, delete_back
                 changes.append((h, plan_to_backup(h.name, target), provider))
         for h, change, provider in changes:
             await client.apply(domain.zone_id, h.cloudflare_record_id, change)
-            diff.append([h.name, failover.dns_before(provider), change.describe()])
+            diff.append([h.name, switching.dns_before(provider), change.describe()])
         deleted = []
         for b in domain.backups if delete_backups else ():
             adapter = backups.adapter(b.provider)
@@ -525,9 +522,9 @@ async def volver_cloudflare(request: Request, name: str, confirm: str = Form("")
     if confirm.strip().lower() != name.lower():
         return _back(url, error=tr("Type the domain name to confirm"))
     async with s.engine_lock:  # no cruzarse con un ciclo del motor
-        source = failover.backup_in_use(s, s.inventory.domains[name], name)
+        source = switching.backup_in_use(s, s.inventory.domains[name], name)
         try:
-            diff, simulated = await failover.return_to_cloudflare(s, name, force_all=s.dry_run and s.engine.get(name).sim_backup is True)
+            diff, simulated = await switching.return_to_cloudflare(s, name, force_all=s.dry_run and s.engine.get(name).sim_backup is True)
         except SwitchFailed as exc:
             s.events.add(actor=_actor(request), kind="error", domain=name, summary=tn("Return to Cloudflare failed: {error}", error=exc), dns_diff=exc.diff)
             return _back(url, error=tr("Could not return to Cloudflare: {error}", error=exc))
@@ -563,17 +560,17 @@ async def cambiar(request: Request, name: str, target: str = Form(...), confirm:
     async with s.engine_lock:  # no cruzarse con un ciclo del motor
         cfg = s.inventory.domains[name]
         # From another backup (Gcore → Fastly, say) the history says so, not "CF → ...".
-        source = (failover.backup_in_use(s, cfg, name)
-                  if failover.current_backup(s, cfg) or (s.dry_run and s.engine.get(name).sim_backup) else "cloudflare")
+        source = (switching.backup_in_use(s, cfg, name)
+                  if switching.current_backup(s, cfg) or (s.dry_run and s.engine.get(name).sim_backup) else "cloudflare")
         try:
-            diff, simulated = await failover.switch_to_backup(s, name, target)
+            diff, simulated = await switching.switch_to_backup(s, name, target)
         except SwitchFailed as exc:
             if exc.diff:
                 s.events.add(actor=_actor(request), kind="error", domain=name, summary=str(exc), dns_diff=exc.diff)
             return _back(url, error=str(exc))
         s.engine.manual_change(name, to_backup=True, simulated=simulated)
         if simulated:
-            failover.remember_simulated(s, name, target)
+            switching.remember_simulated(s, name, target)
     s.events.add(actor=_actor(request), kind="switch", domain=name,
                  transition=backups.transition_between(source, target),
                  summary=tn("Manual switch to {cdn} from the panel", cdn=cdn), dns_diff=diff, simulated=simulated)

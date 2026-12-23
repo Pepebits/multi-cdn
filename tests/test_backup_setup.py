@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app import certs, backup_setup
+from app import certs, backup_setup, origin_auth
 from app.providers import edge, gcore
 
 
@@ -69,7 +69,7 @@ def test_prepare_domain_end_to_end_skips_tunnels(client, monkeypatch):
     assert targets == {"example.com": "cl-test.gcorecdn.com", "www.example.com": "cl-test.gcorecdn.com", "dev.example.com": None}
     # el secreto de cabecera se genera una vez y se reutiliza
     secret = calls["resource"]["options"]["staticRequestHeaders"]["value"]["X-Origin-Auth"]
-    assert len(secret) >= 32 and backup_setup.origin_secret(state.secrets, "gcore") == secret
+    assert len(secret) >= 32 and origin_auth.origin_secret(state.secrets, "gcore") == secret
     page = client.get("/dominios/example.com").text
     assert "Preparado" in page and "cl-test.gcorecdn.com" in page and secret not in page
 

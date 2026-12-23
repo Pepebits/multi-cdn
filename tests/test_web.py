@@ -173,7 +173,7 @@ def test_notification_channel_saves_all_fields_and_keeps_empty_ones(client):
 def test_cloudflare_sync_detects_tunnel_and_never_stores_origin_ip(client, monkeypatch):
     import asyncio
 
-    from app.tasks import refresh_cloudflare
+    from app.cloudflare_sync import refresh_cloudflare
     from app.providers import cloudflare as cfmod
 
     async def fake_records(token, zone_id):
@@ -285,7 +285,7 @@ def test_remove_hostname_asks_first_and_is_refused_while_on_gcore(client):
 
 
 def test_flattened_apex_on_gcore_is_recognised(client):
-    from app.tasks import apply_cf_live
+    from app.cloudflare_sync import apply_cf_live
     from app.signals.dnscheck import Resolution
     state = client.app.state.mc
     state.resolutions = {"example.com": Resolution("example.com", ("93.123.17.254",), None, "other")}

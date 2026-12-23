@@ -3,6 +3,7 @@ import sentry_sdk
 
 from app import error_reporting
 from app import error_reporting as er
+from app.scrub import scrub_text
 
 
 def test_off_without_dsn(monkeypatch):
@@ -35,13 +36,13 @@ def test_scrub_text_removes_ips_tokens_and_emails():
             "https://api.telegram.org/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw0/sendMessage "
             "Authorization: Bearer abcdefghijklmnop smtp://user:pass@mail.example.com "
             "/cb?token=s3cr3t&x=1 owner admin@example.com at 12:30:45")
-    out = er.scrub_text(text)
+    out = scrub_text(text)
     for leaked in ("192.0.2.10", "2001:db8::1", "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw0",
                    "abcdefghijklmnop", "user:pass", "s3cr3t", "admin@example.com"):
         assert leaked not in out
     assert "12:30:45" in out          # times are not IPv6 addresses
     assert "&x=1" in out
-    assert er.scrub_text("multi-cdn@0.2.2") == "multi-cdn@0.2.2"   # the release is not an email
+    assert scrub_text("multi-cdn@0.2.2") == "multi-cdn@0.2.2"   # the release is not an email
 
 
 def test_before_send_drops_request_details_and_locals():

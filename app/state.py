@@ -13,12 +13,12 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from . import error_reporting
+from . import scrub
 from .auth import AuthStore
 from .config import Domain, Inventory
 from .credentials import CredentialStore
 from .db import EventStore
-from .engine.failover import EngineStore
+from .engine.store import EngineStore
 from .inventory_store import InventoryStore
 from .providers.cloudflare import CloudflareDNS
 from .secrets_store import SecretStore
@@ -82,7 +82,7 @@ class State:
     # domain -> (CDN it should resolve to, hostnames switched, when): until public DNS shows it
     pending_dns: dict[str, tuple[str, list[str], datetime]] = field(default_factory=dict)
     # (domain, backup CDN) -> (when, problem or None): last check that it could serve the domain
-    # (tasks.check_backup_readiness)
+    # (tasks.backup_checks.check_backup_readiness)
     backup_ready: dict[tuple[str, str], tuple[datetime, str | None]] = field(default_factory=dict)
     zone_leaks: dict[str, list[Leak]] = field(default_factory=dict)  # domain -> records that publish the origin IP
     block_check: globalping.Watch = field(default_factory=globalping.Watch)  # second opinion on blocks (app/block_check.py)
@@ -92,7 +92,7 @@ class State:
         self.engine = EngineStore(self.store.conn)
         self.reload()
         # Los textos de error de los proveedores pierden la IP de origen antes de guardarse o avisarse.
-        error_reporting.set_origin_ips(lambda: self.inventory.origin_ips)
+        scrub.set_origin_ips(lambda: self.inventory.origin_ips)
 
     @property
     def http(self) -> httpx.AsyncClient:

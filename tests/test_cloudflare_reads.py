@@ -6,8 +6,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app import alerts, tasks
-from app.engine import failover
+from app import alerts
+from app import cloudflare_sync
+from app.engine import rules, switching
 from app.signals.calendar import Calendar, Match
 from app.signals.dnscheck import Resolution
 
@@ -38,9 +39,9 @@ def api(make_client, monkeypatch):
             raise RuntimeError("HTTP 403")
         return state.zone
     Clock.current = T0
-    monkeypatch.setattr(tasks, "datetime", Clock)
+    monkeypatch.setattr(cloudflare_sync, "datetime", Clock)
     monkeypatch.setattr(alerts, "datetime", Clock)
-    monkeypatch.setattr(tasks.cf, "list_records", list_records)
+    monkeypatch.setattr(cloudflare_sync.cf, "list_records", list_records)
     return state
 
 
@@ -50,7 +51,7 @@ def minutes(state, n):
 
     async def loop():
         for _ in range(n):
-            await tasks.sync_cloudflare(state)
+            await cloudflare_sync.sync_cloudflare(state)
             Clock.current += timedelta(minutes=1)
     asyncio.run(loop())
     return len(state.reads) - before
@@ -58,7 +59,7 @@ def minutes(state, n):
 
 def dns(state, provider):
     state.resolutions = {"example.com": Resolution("example.com", ("198.51.100.1",), None, provider)}
-    tasks.note_dns_moves(state)
+    cloudflare_sync.note_dns_moves(state)
 
 
 def test_one_read_a_day_and_the_loop_still_counts_as_alive(api):
@@ -129,15 +130,15 @@ def test_two_domains_in_one_zone_take_one_request(api):
 def test_the_zone_is_read_before_leaving_cloudflare(api, monkeypatch):
     """With daily reads, what the way back restores could be a day old."""
     minutes(api, 60)
-    monkeypatch.setattr(failover, "datetime", Clock)
+    monkeypatch.setattr(switching, "datetime", Clock)
     api.zone = [{"id": "rec2", "type": "CNAME", "name": "example.com", "content": "new.cfargotunnel.com", "proxied": True}]
     monkeypatch.setattr(type(api), "dry_run", False)
     monkeypatch.delenv("MULTICDN_OFFLINE", raising=False)
-    asyncio.run(failover._read_before_switch(api, "example.com"))
+    asyncio.run(switching._read_before_switch(api, "example.com"))
     host = next(h for h in api.inventory.domains["example.com"].hostnames if h.name == "example.com")
     assert (host.cloudflare_record_id, host.tunnel_target) == ("rec2", "new.cfargotunnel.com")
     before = len(api.reads)
-    asyncio.run(failover._read_before_switch(api, "example.com"))  # just read
+    asyncio.run(switching._read_before_switch(api, "example.com"))  # just read
     assert len(api.reads) == before
 
 
@@ -146,12 +147,12 @@ def test_a_match_close_reads_once_more_so_a_failing_token_shows_in_time(api, mon
     api.calendar = Calendar([Match("LaLiga", "Home", "Away", kickoff + timedelta(hours=h), "") for h in (0, 1, 2)], fetched_at=T0)
     minutes(api, 1)
     assert minutes(api, 20 * 60) == 0  # no backup ready: the match changes nothing
-    monkeypatch.setattr(failover, "ready_backups", lambda cfg: ["gcore"])
+    monkeypatch.setattr(rules, "ready_backups", lambda cfg: ["gcore"])
     api.calendar.matches = [Match("LaLiga", "Home", "Away", Clock.current + timedelta(hours=h), "") for h in (10, 11, 12)]
     api.cf_tried_at["example.com"] = start = Clock.current
     before = len(api.reads)
     minutes(api, 13 * 60)
     (read,) = api.reads[before:]  # three matches in a row: one read
-    lead = failover.match_lead(api, api.inventory.domains["example.com"].priority)
-    assert timedelta(0) <= read - (start + timedelta(hours=10) - lead - tasks.CF_BEFORE_MATCH) <= timedelta(hours=2)
+    lead = rules.match_lead(api, api.inventory.domains["example.com"].priority)
+    assert timedelta(0) <= read - (start + timedelta(hours=10) - lead - cloudflare_sync.CF_BEFORE_MATCH) <= timedelta(hours=2)
     assert read <= start + timedelta(hours=10) - lead - timedelta(hours=1)

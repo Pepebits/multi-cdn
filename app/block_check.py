@@ -16,12 +16,12 @@ from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
 from . import alerts
-from .engine import failover
+from .engine import rules
 from .i18n import tn
 from .providers import backups, edge
 from .signals import globalping as gp
 from .signals.hayahora import ISPS
-from .tasks import FEED_FAST_MASS
+from .tasks.feed import FEED_FAST_MASS
 
 log = logging.getLogger("multicdn")
 
@@ -56,7 +56,7 @@ def domain_ips(state) -> dict[str, list[str]]:
     known = state.engine.known_ips()
     out = {}
     for name, cfg in state.inventory.domains.items():
-        if not failover.eligible(cfg) or not any(h.failover for h in cfg.hostnames):
+        if not rules.eligible(cfg) or not any(h.failover for h in cfg.hostnames):
             continue
         ips = [ip for ip in known.get(name, []) if ip not in state.inventory.origin_ips
                and (addr := ipaddress.ip_address(ip)).version == 4 and any(addr in net for net in state.cf_ranges)]
@@ -71,7 +71,7 @@ def reason(state, now: datetime) -> str | None:
         return "feed"
     calendar = state.calendar
     if calendar is not None and not calendar.is_stale(now) \
-            and calendar.active(now, max(failover.match_lead(state, p) for p in failover.PRIORITIES)):
+            and calendar.active(now, max(rules.match_lead(state, p) for p in rules.PRIORITIES)):
         return "match"
     if state.blocked_domains or (state.feed is not None and state.feed.blocked_ips() >= FEED_FAST_MASS):
         return "blocks"

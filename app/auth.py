@@ -28,6 +28,7 @@ MAX_FAILURES = 5
 LOCK_FIRST, LOCK_REPEAT = timedelta(minutes=15), timedelta(hours=1)
 RECOVERY_CODES = 10
 
+RECOVERY_LOW = 2  # recovery codes left that already deserve a warning (and an open problem)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

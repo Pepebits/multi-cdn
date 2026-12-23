@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from app import runbook
-from app.engine import failover
+from app.engine import switching
 from app.signals.dnscheck import Resolution
 
 
@@ -30,7 +30,7 @@ def run(coro):
 def test_switch_asks_for_confirmation_and_records_it(setup, monkeypatch):
     async def ok(state, name, provider):
         return None
-    monkeypatch.setattr(failover, "check_backup", ok)
+    monkeypatch.setattr(switching, "check_backup", ok)
     out = []
     assert run(runbook.switch("example.com", "gcore", out=out.append, ask=lambda _: "otra.com")) == 1
     assert "Cancelado" in out[-1]
@@ -39,14 +39,14 @@ def test_switch_asks_for_confirmation_and_records_it(setup, monkeypatch):
     assert "Simulado" in out[-1] and "pausa 1 h" in out[-1]
     events = setup.events.list(limit=5)
     assert events[0].actor == "cli" and events[0].transition == "CF → GCORE" and events[0].simulated
-    from app.engine.failover import EngineStore
+    from app.engine.store import EngineStore
     assert EngineStore(setup.store.conn).get("example.com").hold_until is not None
 
 
 def test_failed_backup_check_stops_unless_forced(setup, monkeypatch):
     async def broken(state, name, provider):
         return "example.com: HTTP 503 vía Gcore"
-    monkeypatch.setattr(failover, "check_backup", broken)
+    monkeypatch.setattr(switching, "check_backup", broken)
     out = []
     assert run(runbook.switch("example.com", "gcore", assume_yes=True, out=out.append)) == 1
     assert any("--forzar" in line for line in out)
