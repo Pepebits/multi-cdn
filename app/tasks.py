@@ -46,6 +46,8 @@ CF_SYNC_INTERVAL = 60   # only checks which zones are due: most rounds do not ca
 CLOUDFLARE_INTERVAL_OPTIONS = (3600, 6 * 3600, 12 * 3600, 24 * 3600)  # Settings → Automatic switching
 CF_RETRY = timedelta(minutes=5)       # after a failed read, until it alerts
 CF_RETRY_SLOW = timedelta(hours=1)    # once alerted
+CF_BEFORE_MATCH = timedelta(hours=3)  # before the switch for a match: time to replace a token that fails
+CF_RECENT = timedelta(hours=6)        # a read this recent is enough for the match
 PRUNE_INTERVAL = 6 * 3600
 RENEW_INTERVAL = 24 * 3600
 CALENDAR_INTERVAL = 3600  # only checks: each source is asked when its own period is due
@@ -406,9 +408,21 @@ def _read_for(state: State, name: str) -> tuple:
             tuple(sorted(state.inventory.origin_ips)))
 
 
+def _match_check_due(state: State, name: str, now: datetime) -> bool:
+    """A match is close and the zone was not read lately: with a daily read, a token that stopped
+    working would only show when the switch fails."""
+    calendar, cfg, tried = state.calendar, state.inventory.domains[name], state.cf_tried_at.get(name)
+    if calendar is None or calendar.is_stale(now) or tried is None or now - tried < CF_RECENT:
+        return False
+    if not failover.eligible(cfg) or not failover.ready_backups(cfg):
+        return False
+    ahead = failover.match_lead(state, cfg.priority) + CF_BEFORE_MATCH
+    return any(m.kickoff - ahead <= now < m.kickoff for m in calendar.matches)
+
+
 def cloudflare_due(state: State, now: datetime | None = None) -> set[str]:
     """The domains whose zone has to be read now: on the interval of Settings, or before it if its
-    configuration changed, public DNS shows an unknown change or the last read failed."""
+    configuration changed, public DNS shows an unknown change, the last read failed or a match is close."""
     now = now or datetime.now(UTC)
     interval = timedelta(seconds=state.events.get_setting("cloudflare_interval"))
     alerted = {key for key, data in alerts.active(state, "cf_read:").items() if data["alerted"]}
@@ -421,6 +435,8 @@ def cloudflare_due(state: State, now: datetime | None = None) -> set[str]:
             wait = CF_RETRY_SLOW if f"cf_read:{domain.cloudflare_credential}" in alerted else CF_RETRY
         elif name in state.cf_moved:
             wait = CF_RETRY
+        elif _match_check_due(state, name, now):
+            wait = CF_RECENT
         tried = state.cf_tried_at.get(name)
         if tried is None or now - tried >= wait or state.cf_read_for.get(name) != _read_for(state, name):
             due.add(name)
