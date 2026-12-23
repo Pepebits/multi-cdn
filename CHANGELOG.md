@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-23
+
+A release to make the code easier to maintain, on the way to 1.0. The panel, the switching rules and
+the settings work as before, and there is nothing to change when updating.
+
+### Changed
+- The largest modules are split by responsibility: the switching engine, the background tasks and the
+  settings pages. No module imports another in a circle any more, and a test keeps it that way. The
+  README says where each thing lives.
+
+### Fixed
+- The terminal commands (`app.cli status`, `switch`…) no longer load the web panel: they printed its log
+  lines, and their errors reached Sentry or GlitchTip as if they were the panel's.
+
 ## [0.9.0] - 2026-12-23
 
 ### Added
