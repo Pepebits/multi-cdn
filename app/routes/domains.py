@@ -10,7 +10,7 @@ import httpx
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from .. import alerts, zone_watch
+from .. import alerts, block_check, zone_watch
 from ..engine import failover
 from ..engine.failover import SwitchFailed
 from ..backup_setup import RENEW_BEFORE, Job, fingerprint, origin_cdns, origin_secret, prepare_domain
@@ -160,6 +160,7 @@ async def dominio(request: Request, name: str):
         origin_header=origin_header_view(s, name),
         inventory_servers={sid: bool(srv.origin_ipv4) for sid, srv in s.inventory.servers.items()},
         tl=domain_timeline_view(s, name),
+        gp=block_check.table(s, name),
         zone_leaks=s.zone_leaks.get(name, []), zone_accepted=zone_watch.accepted(s, name),
     ))
 
@@ -489,7 +490,7 @@ async def _delete_domain(request, s, name, domain, back, dns_action, delete_back
     zone_watch.forget(s, name)
     for seen in (s.cf_tried_at, s.cf_sync_errors, s.cf_failing_since):
         seen.pop(name, None)  # added again, its zone is read again
-    prefixes = ["auto_not_ready", "flapping", "not_in_feed"]
+    prefixes = ["auto_not_ready", "flapping", "not_in_feed", "globalping_block"]
     prefixes += [f"{p}_{what}" for p in backups.BACKUPS for what in ("ready", "serving")]
     for prefix in prefixes:
         alerts.forget(s, f"{prefix}:{name}")

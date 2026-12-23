@@ -195,6 +195,31 @@
   {% endif %}
 </section>
 
+{% if gp %}
+<section class="card" aria-labelledby="globalping">
+  <div class="card__head">
+    <h2 id="globalping">{{ m.icon('pulse') }} {{ _('Checked with Globalping') }}</h2>
+    <span class="mono muted">{{ _m("last: {when}", when=gp.at|when) }}</span>
+  </div>
+  <div class="table-wrap" role="region" tabindex="0" aria-label="{{ _('Globalping table, scrollable') }}">
+    <table>
+      <caption class="visually-hidden">{{ _('What home connections of each ISP see at each Cloudflare IP of the domain') }}</caption>
+      <thead><tr><th scope="col">{{ _('ISP') }}</th>{% for ip in gp.ips %}<th scope="col" class="mono">{{ ip }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        {% for isp, cells in gp.rows %}
+        <tr>
+          <th scope="row">{{ isp }}</th>
+          {% for c in cells %}
+          <td>{{ m.isp_pill(c.pill) }}{% if c.note %}<br><span class="help">{{ {'agrees': _('the feed agrees'), 'missing': _('not in the feed'), 'disputed': _('the feed says blocked')}[c.note] }}</span>{% endif %}</td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
 <section class="card" aria-labelledby="hostnames">
   <div class="card__head"><h2 id="hostnames">{{ m.icon('globe') }} Hostnames</h2></div>
   <form method="post" action="/dominios/{{ d.name }}/hostnames">{{ csrf_field() }}

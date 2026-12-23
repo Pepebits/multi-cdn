@@ -116,6 +116,46 @@
   </form>
 </section>
 
+<section class="card" aria-labelledby="globalping">
+  <div class="card__head"><h2 id="globalping">{{ m.icon('pulse') }} {{ _("Second source of block data: Globalping") }}</h2><span class="pill {{ 'pill--free' if gp.interval else 'pill--nodata' }}">{{ _('Enabled') if gp.interval else _('Disabled') }}</span></div>
+  {{ m.card_flash(flash, 'globalping') }}
+  <form method="post" action="/ajustes/cambio/globalping">{{ csrf_field() }}
+    <div class="card__body stack-gap">
+      <p class="card__intro">{{ _("Checks from home connections of the five ISPs whether your domains' Cloudflare IPs are blocked. It only alerts, when it sees a block that the block feed does not show: it never switches a domain.") }}</p>
+      {% if gp.interval and gp.error %}<p class="notice notice--error flush">{{ m.icon('alert') }} {{ _("Last attempt failed: {error}", error=gp.error) }}</p>{% endif %}
+      {% if gp.interval and not gp.domains %}<p class="notice flush">{{ m.icon('info') }} {{ _("There is nothing to measure: no domain with automatic switching has a known Cloudflare IP.") }}</p>{% endif %}
+      <div class="form-inline card__fields">
+        <div>
+          <label for="gp-interval">{{ _("Measure every") }}</label>
+          <select id="gp-interval" name="seconds" aria-describedby="gp-help">{% for v, label in gp.options %}<option value="{{ v }}"{% if v == gp.interval %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+        </div>
+      </div>
+      {% if gp.interval %}<p class="help flush">{{ _("Measuring now: {reason}", reason=gp.why) if gp.why else _("Waiting for a match or a block") }}{% if gp.last %} · {{ _m("last: {when}", when=gp.last|when) }}{% endif %}</p>{% endif %}
+    </div>
+    <div class="card__foot actions-end">{{ m.more("gp-help", _m("It measures only during a match window, during blocks or while the block feed is not available. Each round tests up to 5 IPs (10 with a token) from 2 connections per ISP, within the free limits of <a href=\"https://globalping.io\" rel=\"noopener noreferrer\">Globalping</a>. The measurements are public: they show shared Cloudflare IPs, never your domains or your server's IP. There are few probes in Spain, so some ISP may be left without data."), "globalping") }}<button class="btn btn--primary" type="submit" id="globalping-save" aria-labelledby="globalping-save globalping">{{ _("Save interval") }}</button></div>
+  </form>
+  <form method="post" action="/ajustes/cambio/globalping/token">{{ csrf_field() }}
+    <div class="card__body stack-gap">
+      <div class="form-inline card__fields">
+        <div>
+          <label for="gp-token">{{ _("Globalping token (optional)") }}</label>
+          <input id="gp-token" type="password" name="token" autocomplete="off" spellcheck="false" required aria-describedby="gp-token-help{{ " gp-origin" if gp.token.configured or gp.token.env_state else "" }}"{% if gp.token.configured %} placeholder="{{ _('Saved · {hint}', hint=gp.token.hint) }}"{% endif %}>
+        </div>
+      </div>
+      <p id="gp-token-help" class="help flush">{{ _("It works without one. With the token of a free account the limit goes from 250 to 500 tests per hour.") }}</p>
+      {% if gp.token.configured or gp.token.env_state %}<p id="gp-origin" class="help flush">{{ m.secret_origin(gp.token) }}</p>{% endif %}
+      {{ m.env_warning(gp.token) }}
+    </div>
+    <div class="card__foot actions-end">
+      {{ m.more("gp-token-more", _m("Create it at <a href=\"https://dash.globalping.io\" rel=\"noopener noreferrer\">dash.globalping.io</a>. Saved encrypted and in <code>GLOBALPING_TOKEN</code> of config/secrets.env. Above 500 tests per hour Globalping spends the credits of your account; the panel stays below on its own, but what you run elsewhere with that account also counts."), "gp-token-save") }}
+      {% if gp.token.configured %}<button class="btn btn--danger" type="button" data-open="quitar-gp">{{ m.icon('x') }} {{ _("Remove token") }}</button>{% endif %}
+      <button class="btn btn--primary" type="submit" id="gp-token-save" aria-labelledby="gp-token-save globalping">{{ _('Replace and test') if gp.token.configured else _('Save and test') }}</button>
+    </div>
+  </form>
+</section>
+
+{% if gp.token.configured %}{{ m.confirm('quitar-gp', _('Remove the Globalping token'), _('The block checks go on without it, with the lower limit.'), '/ajustes/cambio/globalping/token/quitar', _('Remove token'), 'x') }}{% endif %}
+
 <section class="card" aria-labelledby="cloudflare">
   <div class="card__head"><h2 id="cloudflare">{{ m.icon('cloud') }} {{ _("Cloudflare zone reads") }}</h2><span class="mono muted">{% if cf_read %}{{ _m("last: {when}", when=cf_read|when) }}{% else %}{{ _("not read yet") }}{% endif %}</span></div>
   {{ m.card_flash(flash, 'cloudflare') }}

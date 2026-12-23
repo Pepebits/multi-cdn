@@ -11,7 +11,7 @@ import httpx
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 
-from .. import alerts, envfile, envparse, error_reporting, heartbeat, i18n, notify
+from .. import alerts, block_check, envfile, envparse, error_reporting, heartbeat, i18n, notify
 from ..credentials import ENV_TOKENS, PROVIDERS
 from ..engine import failover
 from .. import usage as usage_mod
@@ -21,6 +21,7 @@ from ..inventory_store import origin_key
 from ..providers import cloudflare as cf
 from ..providers import backups
 from ..secrets_store import CREDENTIALS
+from ..signals import globalping
 from ..state import State
 from ..tasks import (
     spawn,
@@ -524,6 +525,26 @@ def hours_label(seconds: int) -> str:
     return tr("{time} (default)", time=text) if seconds == CLOUDFLARE_INTERVAL_OPTIONS[-1] else text
 
 
+GLOBALPING_REASONS = {
+    "feed": N_("the block feed is not available"),
+    "match": N_("match window"),
+    "blocks": N_("blocks underway"),
+    "open": N_("following a block it found"),
+}
+
+
+def globalping_view(s: State) -> dict:
+    """The card of the second source of block data (app/block_check.py)."""
+    now, on = datetime.now(UTC), block_check.interval(s)
+    why = block_check.reason(s, now) if on else None
+    return {
+        "interval": on, "domains": len(block_check.domain_ips(s)), "why": tr(GLOBALPING_REASONS[why]) if why else None,
+        "last": block_check.last_round(s) if on else None, "error": s.block_check.error,
+        "token": s.secrets.status(block_check.TOKEN), "ips": globalping.MAX_IPS, "ips_token": globalping.MAX_IPS_TOKEN,
+        "options": [(v, tr("Off") if v == 0 else tr("{minutes} min", minutes=v // 60)) for v in block_check.INTERVAL_OPTIONS],
+    }
+
+
 @router.get("/ajustes/cambio", response_class=HTMLResponse)
 async def ajustes_cambio(request: Request):
     s = _state(request)
@@ -543,7 +564,7 @@ async def ajustes_cambio(request: Request):
         feed_idle=s.events.get_setting("feed_interval"), feed_now=feed_interval(s, quiet=True),
         feed_why=feed_reason_text(s),
         cf_options=[(v, hours_label(v)) for v in CLOUDFLARE_INTERVAL_OPTIONS], cf_interval=s.events.get_setting("cloudflare_interval"),
-        cf_read=max(s.cf_ok_at.values(), default=None))
+        cf_read=max(s.cf_ok_at.values(), default=None), gp=globalping_view(s))
 
 
 @router.post("/ajustes/cambio/tiempos")
@@ -607,6 +628,54 @@ async def cloudflare_guardar(request: Request, seconds: str = Form("")):
     s.events.add(actor=_actor(request), kind="config",
                  summary=tnn("Cloudflare zones read every {n} hour", "Cloudflare zones read every {n} hours", int(seconds) // 3600))
     return _card(url, "cloudflare", ok=tr("Interval saved"))
+
+
+@router.post("/ajustes/cambio/globalping")
+async def globalping_guardar(request: Request, seconds: str = Form("")):
+    """Second source of block data: off, or how often it measures while there is something to look for."""
+    s = _state(request)
+    url = request.url_for("ajustes_cambio")
+    if seconds not in {str(v) for v in block_check.INTERVAL_OPTIONS}:
+        return _card(url, "globalping", error=tr("Choose one of the listed intervals"))
+    value = int(seconds)
+    s.events.set_setting(block_check.SETTING, value)
+    s.events.add(actor=_actor(request), kind="config",
+                 summary=tn("Blocks checked with Globalping every {minutes} min, when there is a reason to", minutes=value // 60)
+                 if value else tn("Block checks with Globalping turned off"))
+    return _card(url, "globalping", ok=tr("Interval saved") if value else tr("Globalping turned off"))
+
+
+def _globalping_token_changed(s: State) -> None:
+    """What the last token could not do says nothing about this one."""
+    s.block_check.retry_at = s.block_check.error = None
+    alerts.forget(s, block_check.ALERT_API)
+
+
+@router.post("/ajustes/cambio/globalping/token")
+async def globalping_token_guardar(request: Request, token: str = Form("")):
+    s = _state(request)
+    url, token = request.url_for("ajustes_cambio"), token.strip()
+    if not token or envparse.bad_chars(token) or not token.isascii():
+        return _card(url, "globalping", error=tr("Enter the token"))
+    reason = _secret_save(s, block_check.TOKEN, token)
+    _globalping_token_changed(s)
+    s.events.add(actor=_actor(request), kind="config", summary=tn("Globalping token saved"))
+    try:
+        await globalping.verify_token(s.http, token)
+    except globalping.GlobalpingError as exc:
+        msg = tr("Token saved, but Globalping does not answer properly: {error}", error=exc)
+        return _card(url, "globalping", error=_with_env_warning(msg, reason, "GLOBALPING_TOKEN"))
+    return _card(url, "globalping", ok=_with_env_warning(tr("Token saved and verified"), reason, "GLOBALPING_TOKEN"))
+
+
+@router.post("/ajustes/cambio/globalping/token/quitar")
+async def globalping_token_quitar(request: Request):
+    s = _state(request)
+    reason = _secret_save(s, block_check.TOKEN, None)
+    _globalping_token_changed(s)
+    s.events.add(actor=_actor(request), kind="config", summary=tn("Globalping token removed"))
+    return _card(request.url_for("ajustes_cambio"), "globalping",
+                 ok=_with_env_warning(tr("Globalping token removed"), reason, "GLOBALPING_TOKEN"))
 
 
 @router.post("/ajustes/cambio/automatico")

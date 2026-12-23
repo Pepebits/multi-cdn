@@ -107,7 +107,7 @@ if command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; sys.exit(sys.ve
 else
   echo "    python3 (3.9 or later) is not installed: move these lines from $ENV_FILE to $SECRETS_FILE by hand,"
   echo "    then run this script again:"
-  grep -nE '^[[:space:]]*(export[[:space:]]+)?(TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID|SMTP_URL|ALERT_EMAIL_TO|FOOTBALL_DATA_TOKEN|MULTICDN_HEARTBEAT_URL|MULTICDN_SENTRY_DSN|CLOUDFLARE_API_TOKEN|GCORE_API_TOKEN)[[:space:]]*=' "$ENV_FILE" \
+  grep -nE '^[[:space:]]*(export[[:space:]]+)?(TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID|SMTP_URL|ALERT_EMAIL_TO|FOOTBALL_DATA_TOKEN|GLOBALPING_TOKEN|MULTICDN_HEARTBEAT_URL|MULTICDN_SENTRY_DSN|CLOUDFLARE_API_TOKEN|GCORE_API_TOKEN)[[:space:]]*=' "$ENV_FILE" \
     | cut -d= -f1 | sed 's/^/      line /' || echo "      (none)"
 fi
 
