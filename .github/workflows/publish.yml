@@ -108,7 +108,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: read
-    uses: Pepebits/release-announce/.github/workflows/announce.yml@6cc37df053991768501f24cb215bca7a85805437 # v1.5.1
+    uses: Pepebits/release-announce/.github/workflows/announce.yml@ecfd96159dd0ce0e36a814885ac512ae17cf96c5 # v1.5.3
     with:
       tag: ${{ github.ref_name }}
       notes_source: changelog
